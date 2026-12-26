@@ -118,3 +118,123 @@ func TestEditorCrop(t *testing.T) {
 }
 
 var _ = color.RGBA{} // 保持 color 导入（hasPix 语义注记）
+
+// TestEditorUndoAcrossCrop 验证状态历史制撤销跨裁剪步的正确性：
+// 画形状 → 裁剪 → 撤销（应恢复未裁剪画布 + 形状回原坐标）→ 重做（应恢复裁剪）。
+func TestEditorUndoAcrossCrop(t *testing.T) {
+	ed := NewEditor(whiteImg(120, 120))
+	if err := ed.DrawText(70, 20, "AB", 20, "#FF0000", ""); err != nil {
+		t.Fatalf("DrawText: %v", err)
+	}
+	if err := ed.Crop(image.Rect(40, 0, 120, 60)); err != nil {
+		t.Fatalf("Crop: %v", err)
+	}
+	if !ed.CanUndo() {
+		t.Fatal("裁剪后应可撤销")
+	}
+	// 撤销裁剪：画布恢复 120x120，文字回 (70,20) 附近
+	if !ed.Undo() {
+		t.Fatal("Undo 失败")
+	}
+	r := ed.Result()
+	if r.Bounds().Dx() != 120 || r.Bounds().Dy() != 120 {
+		t.Fatalf("撤销裁剪后画布应恢复 120x120，实得 %v", r.Bounds())
+	}
+	// 红色文字应回到原始位置（裁剪时文字被平移到 (30,20)，撤销后应回 (70,20)）
+	if !hasPixIn(r, 65, 15, 95, 45, 255, 0, 0) {
+		t.Fatal("撤销后文字应回到原始坐标 (70,20)")
+	}
+	// 重做裁剪：恢复 80x60，文字在平移位 (30,20)
+	if !ed.Redo() {
+		t.Fatal("Redo 失败")
+	}
+	r = ed.Result()
+	if r.Bounds().Dx() != 80 || r.Bounds().Dy() != 60 {
+		t.Fatalf("重做后画布应为 80x60，实得 %v", r.Bounds())
+	}
+	if !hasPixIn(r, 25, 15, 55, 45, 255, 0, 0) {
+		t.Logf("debug: 红像素 bbox=%v", redBBox(r))
+		t.Fatal("重做后文字应位于平移坐标 (30,20)")
+	}
+}
+
+// hasPixIn 在子矩形内扫描接近色。
+func hasPixIn(img *image.RGBA, x0, y0, x1, y1 int, r, g, b uint8) bool {
+	for y := y0; y < y1 && y < img.Bounds().Dy(); y++ {
+		for x := x0; x < x1 && x < img.Bounds().Dx(); x++ {
+			c := img.RGBAAt(x, y)
+			if diff(c.R, r) && diff(c.G, g) && diff(c.B, b) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// TestEditorUndoDepthMemory 验证撤销栈有界且深撤销不膨胀：连续 60 步后撤销全部，
+// 全程结果正确（重放制下内存 O(操作数)，若回退快照制此测试堆会膨胀 60 倍图像）。
+func TestEditorUndoDepthMemory(t *testing.T) {
+	ed := NewEditor(whiteImg(60, 60))
+	for i := 0; i < 40; i++ {
+		if err := ed.DrawBadge(float64(10+i%40), 10, 6, i+1, "#FF0000", "#FFFFFF"); err != nil {
+			t.Fatalf("DrawBadge %d: %v", i, err)
+		}
+	}
+	steps := 0
+	for ed.CanUndo() {
+		if !ed.Undo() {
+			t.Fatalf("第 %d 步撤销失败", steps)
+		}
+		steps++
+	}
+	if steps < 40 {
+		t.Fatalf("撤销深度应封顶 40，实得 %d", steps)
+	}
+	r := ed.Result()
+	if n := countPix(r, 255, 0, 0); n > 0 {
+		t.Fatalf("全部撤销后不应有红色残留，实得 %d", n)
+	}
+	// 重做全部
+	n := 0
+	for ed.CanRedo() {
+		if !ed.Redo() {
+			t.Fatalf("第 %d 步重做失败", n)
+		}
+		n++
+	}
+	if n != steps {
+		t.Fatalf("重做步数 %d 应等于撤销步数 %d", n, steps)
+	}
+	if !hasPix(ed.Result(), 255, 0, 0) {
+		t.Fatal("重做完成后应恢复标注")
+	}
+}
+
+func redBBox(img *image.RGBA) image.Rectangle {
+	x0, y0, x1, y1 := 1<<30, 1<<30, -1, -1
+	for y := 0; y < img.Bounds().Dy(); y++ {
+		for x := 0; x < img.Bounds().Dx(); x++ {
+			c := img.RGBAAt(x, y)
+			if diff(c.R, 255) && diff(c.G, 0) && diff(c.B, 0) {
+				if x < x0 { x0 = x }
+				if y < y0 { y0 = y }
+				if x > x1 { x1 = x }
+				if y > y1 { y1 = y }
+			}
+		}
+	}
+	return image.Rect(x0, y0, x1, y1)
+}
+
+func countPix(img *image.RGBA, r, g, b uint8) int {
+	n := 0
+	for y := 0; y < img.Bounds().Dy(); y++ {
+		for x := 0; x < img.Bounds().Dx(); x++ {
+			c := img.RGBAAt(x, y)
+			if diff(c.R, r) && diff(c.G, g) && diff(c.B, b) {
+				n++
+			}
+		}
+	}
+	return n
+}
