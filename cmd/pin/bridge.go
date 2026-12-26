@@ -98,6 +98,20 @@ func setEditorURI(v string) { editorURI(v) }
 func setEditorW(v int)     { editorW(v) }
 func setEditorH(v int)     { editorH(v) }
 func setEditorTool(v string) { editorTool(v) }
+func setEditorPanel(v string) { editorPanel(v) }
+func setBarItems(v []BarItem) { barItems(v) }
+func setBarX(v int)           { barX(v) }
+func setBarY(v int)           { barY(v) }
+func setBarW(v int)           { barW(v) }
+func setBarH(v int)           { barH(v) }
+func setPanelX(v int)         { panelX(v) }
+func setPanelY(v int)         { panelY(v) }
+func setPanelW(v int)         { panelW(v) }
+func setPanelH(v int)         { panelH(v) }
+func setImgX(v int)           { imgX(v) }
+func setImgY(v int)           { imgY(v) }
+func setImgW(v int)           { imgW(v) }
+func setImgH(v int)           { imgH(v) }
 
 // PickStr 是 GX 三元选择的 Go 桥接（与 gox-core 语义一致）。
 func PickStr[T any](cond bool, a, b T) T {

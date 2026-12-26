@@ -63,6 +63,22 @@ sig editorW = 0
 sig editorH = 0
 sig editorTool = "rect"
 
+// ---- 标注窗悬浮工具条（几何全部由 Go 计算后经 sig 下发，GX 只负责渲染）----
+sig barItems = []BarItem{}
+sig barX = 0
+sig barY = 0
+sig barW = 0
+sig barH = 0
+sig panelX = 0
+sig panelY = 0
+sig panelW = 0
+sig panelH = 0
+sig imgX = 0
+sig imgY = 0
+sig imgW = 0
+sig imgH = 0
+sig editorPanel = "" // "" / color / ocr
+
 // ---- Apple 深色语义令牌 ----
 const cBg = "#0b0b0d"
 const cPanel = "#161618"

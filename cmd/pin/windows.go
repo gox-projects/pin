@@ -447,6 +447,9 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 	w := maxInt(160, int(float64(iw)*scale))
 	h := maxInt(120, int(float64(ih)*scale))
 
+	geom := editorLayout(iw, ih, w, h)
+	editorImagePath = imagePath
+	edGeom := geom
 	ed := pin.NewEditor(img)
 	uri, _ := rgbaToDataURI(img)
 	setEditorURI(uri)
@@ -461,11 +464,12 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 	if ocrLangStr != "" {
 		setOcrLang(ocrLangStr)
 	}
+	publishEditorBar(geom)
 
 	handle := app.Use(rb.NewBackend())
 	a, err := handle.Render(func() any { return EditorCanvas(scene.Props{}) }, app.WindowConfig{
 		Title: fmt.Sprintf("Pin 标注 · %d×%d（拖拽绘制 / Ctrl+Z 撤销 / Ctrl+S 保存 / Esc 关闭）", iw, ih),
-		Width: w, Height: h,
+		Width: geom.WinW, Height: geom.WinH,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "标注窗口创建失败:", err)
@@ -497,9 +501,51 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 			}
 		}
 	}
+	editorRef.ed = ed
+	editorRef.geom = edGeom
+	editorRef.refresh = refresh
+	editorRef.save = save
+	editorRef.close = func() { _ = handle.Close() }
+	inputHit := rb.NewHitTranslator()
 	win.SetDispatcher(func(ev rb.InputEvent) {
-		x := int(float64(ev.X) * float64(iw) / float64(maxInt(1, w)))
-		y := int(float64(ev.Y) * float64(ih) / float64(maxInt(1, h)))
+		root := a.Instance().Root()
+		if root == nil {
+			return
+		}
+		// 组件层优先：悬浮工具条/弹出面板的按钮点击交给 GX 处理。
+		if hit, ok := inputHit.ToInputHit(ev); ok {
+			consumed := widgets.ApplyInputHit(root, hit)
+			if consumed {
+				return
+			}
+		}
+		// click 事件派发 onClick（对齐主窗口 wireMainDispatcher）。
+		if ev.Kind == "click" {
+			if n := findNode(root, ev.NodeID); n != nil {
+				widgets.Focus(n)
+				n.DispatchBubble("onClick", scene.EventContext{
+					Raw: "rust-pointer",
+					Synthetic: &scene.SyntheticEvent{
+						Type: scene.EvClick, NativeName: "onClick",
+						Target: n, CurrentTarget: n,
+						X: float64(ev.X), Y: float64(ev.Y),
+					},
+				})
+			}
+			return
+		}
+		// 工具条/面板空白区域不进入绘图层。
+		if ev.Kind == "pointer_down" && hitEditorBar(int(ev.X), int(ev.Y)) {
+			return
+		}
+		x := int((ev.X - float32(edGeom.ImgX)) * float32(iw) / float32(maxInt(1, edGeom.ImgW)))
+		y := int((ev.Y - float32(edGeom.ImgY)) * float32(ih) / float32(maxInt(1, edGeom.ImgH)))
+		if x < 0 {
+			x = 0
+		}
+		if y < 0 {
+			y = 0
+		}
 		switch ev.Kind {
 		case "pointer_down":
 			drawing, sx0, sy0 = true, x, y

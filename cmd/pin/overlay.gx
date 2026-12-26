@@ -18,13 +18,137 @@ pub func Overlay(props scene.Props) *scene.Instance {
     </div>
 }
 
-// EditorCanvas 是标注编辑器窗口：图片铺满窗口，窗口逻辑坐标即图片坐标。
+// EditorCanvas 是标注编辑器窗口：截图区域铺满（窄图居中），底部悬浮 PixPin 式工具条。
 pub func EditorCanvas(props scene.Props) *scene.Instance {
-    return <div bg="#000000" width="100%" height="100%" flex-direction="column" align-items="flex-start" justify-content="flex-start">
-        if editorURI != "" {
-            <img src={editorURI} width="100%" height="100%"/>
+    return <div bg={cStage} width="100%" height="100%" flex-direction="column" align-items="flex-start" justify-content="flex-start">
+        <div width="100%" height={fmt.sprint(imgY)}/>
+        <div flex-direction="row" align-items="flex-start">
+            <div width={fmt.sprint(imgX)} height={fmt.sprint(imgH)}/>
+            if editorURI != "" {
+                <img src={editorURI} width={fmt.sprint(imgW)} height={fmt.sprint(imgH)}/>
+            }
+            <div width={fmt.sprint(imgX)} height={fmt.sprint(imgH)}/>
+        </div>
+        <div gx-role="portal">
+            <div position="absolute" top="0" left="0" right="0" bottom="0">
+                if editorPanel == "color" {
+                    <EditorPanel kind="color"/>
+                }
+                if editorPanel == "ocr" {
+                    <EditorPanel kind="ocr"/>
+                }
+                <div position="absolute" left={fmt.sprint(barX)} top={fmt.sprint(barY)} width={fmt.sprint(barW)} height={fmt.sprint(barH)} bg="#1c1c1eee" border="#ffffff2e" border-width="1" border-radius="10" corner-style={cornerStyle} flex-direction="row" align-items="center" padding="0 10" gap="4">
+                    <For each={barItems} key={(it BarItem) => it.ID}>{(it BarItem) => <BarCell item={it}/>}</For>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+// BarCell 工具条单元格：普通按钮 / 分隔条，按 Go 下发的 X 绝对定位。
+pub func BarCell(props scene.Props) *scene.Instance {
+    let it = scene.get[BarItem](props, "item")()
+    let active = barActive(it.ID)
+    if it.Kind == "sep" {
+        return <div position="absolute" left={fmt.sprint(it.X)} top="0" width={fmt.sprint(it.W)} height={fmt.sprint(barH)} flex-direction="column" align-items="center" justify-content="center">
+            <div width="1" height="16" bg="#ffffff38"/>
+        </div>
+    }
+    return <div position="absolute" left={fmt.sprint(it.X)} top="0" width={fmt.sprint(it.W)} height={fmt.sprint(barH)} gx-role="button" cursor="pointer" onClick={() => barAct(it.ID)} bg={PickStr(active, cAccentDim, "#00000000")} border={PickStr(active, cAccent, "#00000000")} border-width="1" border-radius="7" corner-style={cornerStyle} flex-direction="column" align-items="center" justify-content="center">
+        <span color={PickStr(active, "#ffffff", cText2)} font-size="12" weight={PickStr(active, "bold", "normal")}>{it.Label}</span>
+    </div>
+}
+
+// EditorPanel 工具条上方弹出面板：颜色/笔宽 或 OCR。
+pub func EditorPanel(props scene.Props) *scene.Instance {
+    let kind = scene.get[string](props, "kind")()
+    return <div position="absolute" left={fmt.sprint(panelX)} top={fmt.sprint(panelY)} width={fmt.sprint(panelW)} height={fmt.sprint(panelH)} bg="#1c1c1eee" border="#ffffff2e" border-width="1" border-radius="10" corner-style={cornerStyle} flex-direction="column" align-items="flex-start" padding="10" gap="8">
+        if kind == "color" {
+            <span color={cText3} font-size="10">颜色</span>
+            <div flex-direction="row" gap="6">
+                <ColorSwatch hex="#FF3B30"/>
+                <ColorSwatch hex="#30D158"/>
+                <ColorSwatch hex="#0A84FF"/>
+                <ColorSwatch hex="#FFD60A"/>
+                <ColorSwatch hex="#FFFFFF"/>
+                <ColorSwatch hex="#000000"/>
+            </div>
+            <span color={cText3} font-size="10">笔宽</span>
+            <div flex-direction="row" gap="6">
+                <StrokeChip n="2"/>
+                <StrokeChip n="3"/>
+                <StrokeChip n="5"/>
+                <StrokeChip n="8"/>
+            </div>
+        }
+        if kind == "ocr" {
+            <div flex-direction="row" gap="4">
+                <PanelChip label="中英" act="ocr_lang_mixed" on={ocrLang == "mixed"}/>
+                <PanelChip label="中文" act="ocr_lang_zh" on={ocrLang == "zh"}/>
+                <PanelChip label="英文" act="ocr_lang_en" on={ocrLang == "en"}/>
+                <PanelChip label="识别" act="ocr_run" on={false} primary={true}/>
+            </div>
+            <div flex-direction="row" gap="4">
+                <PanelChip label="手机号" act="ocr_mask_phone" on={false}/>
+                <PanelChip label="身份证" act="ocr_mask_idcard" on={false}/>
+                <PanelChip label="银行卡" act="ocr_mask_bankcard" on={false}/>
+                <PanelChip label="邮箱" act="ocr_mask_email" on={false}/>
+            </div>
+            <div flex-direction="row" gap="6" align-items="center" width="100%">
+                <span color={cText2} font-size="10" width="100%">{status}</span>
+            </div>
+            if ocrText != "" {
+                <div flex-direction="row" gap="6" align-items="center">
+                    <PanelChip label="复制全文" act="ocr_copy_all" on={false} primary={true}/>
+                    <span color={cText3} font-size="10">{fmt.sprint(len([]rune(ocrText)), " 字")}</span>
+                </div>
+            }
         }
     </div>
+}
+
+// ColorSwatch 颜色样本按钮。
+pub func ColorSwatch(props scene.Props) *scene.Instance {
+    let hex = scene.get[string](props, "hex")()
+    return <div gx-role="button" cursor="pointer" onClick={() => barAct("color_" + hex)} bg={hex} width="22" height="22" border-radius="6" corner-style={cornerStyle} border={PickStr(color == hex, "#ffffff", "#ffffff2e")} border-width="2"/>
+}
+
+// StrokeChip 笔宽选择按钮。
+pub func StrokeChip(props scene.Props) *scene.Instance {
+    let n = scene.get[string](props, "n")()
+    return <div gx-role="button" cursor="pointer" onClick={() => barAct("stroke_" + n)} bg={PickStr(fmt.sprint(stroke) == n, cAccentDim, "#00000000")} border={PickStr(fmt.sprint(stroke) == n, cAccent, "#ffffff2e")} border-width="1" border-radius="6" corner-style={cornerStyle} height="24" padding="0 10" flex-direction="column" align-items="center" justify-content="center">
+        <span color={PickStr(fmt.sprint(stroke) == n, "#ffffff", cText2)} font-size="11">{n}</span>
+    </div>
+}
+
+// PanelChip 面板通用小按钮。
+pub func PanelChip(props scene.Props) *scene.Instance {
+    let label = scene.get[string](props, "label")()
+    let act = scene.get[string](props, "act")()
+    let on = scene.get[bool](props, "on")()
+    let primary = scene.get[bool](props, "primary")()
+    return <div gx-role="button" cursor="pointer" onClick={() => barAct(act)} bg={PickStr(PickStr(primary, true, on), cAccent, PickStr(on, cAccentDim, "#00000000"))} border={PickStr(on, cAccent, "#ffffff2e")} border-width="1" border-radius="6" corner-style={cornerStyle} height="24" padding="0 9" flex-direction="column" align-items="center" justify-content="center">
+        <span color={PickStr(PickStr(primary, true, on), "#ffffff", PickStr(on, "#ffffff", cText2))} font-size="11">{label}</span>
+    </div>
+}
+
+// barAct 工具条动作派发（GX 包装 Go 侧 BarAction）。
+func barAct(id string) {
+    BarAction(id)
+}
+
+// barActive 工具条按钮高亮判定。
+func barActive(id string) bool {
+    if id == "tool_" + tool {
+        return true
+    }
+    if id == "panel_color" && editorPanel == "color" {
+        return true
+    }
+    if id == "panel_ocr" && editorPanel == "ocr" {
+        return true
+    }
+    return false
 }
 
 // PinCanvas 是桌面贴图窗口：纯图片，透明背景，配合区域级鼠标穿透。
