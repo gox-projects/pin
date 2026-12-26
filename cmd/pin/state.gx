@@ -38,8 +38,18 @@ sig ocrMaskWords = ""
 // ---- 录屏 ----
 sig recFormat = "mp4"
 sig recFPS = 15
+sig recAudio = false
 sig recording = false
 sig recPath = ""
+
+// ---- 剪辑窗（trim 子进程） ----
+sig trimVideo = ""
+sig trimPoster = ""
+sig trimDur = 0.0
+sig trimStart = 0.0
+sig trimEnd = 0.0
+sig trimSaving = false
+sig trimMsg = ""
 
 // ---- 状态提示 ----
 sig status = "就绪"

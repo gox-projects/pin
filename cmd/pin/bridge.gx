@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"image"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -84,8 +85,16 @@ func setOcrLines(v []OCRLineView) { ocrLines(v) }
 func setOcrMaskWords(v string)    { ocrMaskWords(v) }
 func setRecFormat(v string)       { recFormat(v) }
 func setRecFPS(v int)             { recFPS(v) }
+func setRecAudio(v bool)          { recAudio(v) }
 func setRecording(v bool)         { recording(v) }
 func setRecPath(v string)         { recPath(v) }
+func setTrimPoster(u string)      { trimPoster(u) }
+func setTrimVideo(v string)       { trimVideo(v) }
+func setTrimDur(v float64)        { trimDur(v) }
+func setTrimStart(v float64)      { trimStart(v) }
+func setTrimEnd(v float64)        { trimEnd(v) }
+func setTrimSaving(v bool)        { trimSaving(v) }
+func setTrimMsg(v string)         { trimMsg(v) }
 func setStatus(v string)          { status(v) }
 func setStatusKind(v string)      { statusKind(v) }
 func setHistory(v []ShotInfo)     { history(v) }
@@ -365,6 +374,41 @@ pub func DoAction(act string) {
 	}
 	e := eng()
 	switch act {
+	case "trim_save":
+		// 剪辑窗：按当前起止重编码并原地替换视频
+		video := trimVideo()
+		if video == "" {
+			break
+		}
+		start, end := clampT(trimStart()), clampT(trimEnd())
+		setTrimSaving(true)
+		setTrimMsg("")
+		go func() {
+			tmp := video + ".clip.mp4"
+			if err := rb.TrimVideo(video, start, end, tmp); err != nil {
+				setTrimSaving(false)
+				setTrimMsg("剪辑失败: " + err.Error())
+				_ = os.Remove(tmp)
+				return
+			}
+			if err := os.Rename(tmp, video); err != nil {
+				setTrimSaving(false)
+				setTrimMsg("替换失败: " + err.Error())
+				return
+			}
+			setTrimSaving(false)
+			setTrimMsg("已保存剪辑视频")
+			// 留 800ms 让用户看到提示后退出
+			time.Sleep(800 * time.Millisecond)
+			if e := eng(); e != nil && e.Host != nil {
+				_ = e.Host.Close()
+			}
+		}()
+	case "trim_keep":
+		// 剪辑窗：保留完整视频，直接退出
+		if e := eng(); e != nil && e.Host != nil {
+			_ = e.Host.Close()
+		}
 	case "shot_region":
 		beginRegionSelect()
 	case "shot_window":
@@ -731,8 +775,13 @@ func generateQR() {
 	setStatusMsg("ok", "已生成二维码")
 }
 
-func toggleRecord() {
-	e := eng()
+// spawnTrimWindow 拉起剪辑窗子进程（录屏停止后自动弹出，MP4 才有意义）。
+func spawnTrimWindow(video string) {
+	Cmd := exec.Command(selfBin(), "-mode=trim", "-video="+video)
+	startDetached(Cmd)
+}
+
+func toggleRecord() {	e := eng()
 	if e.Recorder != nil && e.Recorder.Running() {
 		out, err := e.Recorder.Stop()
 		e.Recorder = nil
@@ -742,6 +791,10 @@ func toggleRecord() {
 		} else {
 			setRecPath(out)
 			setStatusMsg("ok", "录屏已保存: %s", out)
+			// MP4 产出后自动打开剪辑窗（可精修起止再落盘）
+			if recFormat() == "mp4" {
+				spawnTrimWindow(out)
+			}
 		}
 		return
 	}
@@ -757,6 +810,7 @@ func toggleRecord() {
 		FPS:    recFPS(),
 		Format: pin.RecordFormat(recFormat()),
 		Output: out,
+		Audio:  recAudio(),
 	}
 	r, err := pin.NewRecorder(Cfg)
 	if err != nil {
@@ -893,6 +947,7 @@ pub func Launch(build func() any) {
 	outDir := flag.String("out", ".", "离屏输出目录或框选结果路径")
 	selfTest := flag.Bool("selftest", false, "在真实显示服务下逐项验证引擎能力")
 	imagePath := flag.String("image", "", "editor/pin 模式加载的 PNG 路径")
+	videoPath := flag.String("video", "", "trim 模式加载的视频路径")
 	winX := flag.Int("x", 80, "贴图窗口 X")
 	winY := flag.Int("y", 80, "贴图窗口 Y")
 	winW := flag.Int("w", 0, "贴图窗口宽（0=图片宽）")
@@ -957,6 +1012,12 @@ pub func Launch(build func() any) {
 			b = blur()
 		}
 		runEditor(*imagePath, t, c, *ocrLangFlag, s, f, m, b, *editX, *editY)
+	case "trim":
+		if *videoPath == "" {
+			fmt.Fprintln(os.Stderr, "trim 模式需 -video")
+			os.Exit(1)
+		}
+		runTrimVideo(*videoPath)
 	case "pin":
 		if *imagePath == "" {
 			fmt.Fprintln(os.Stderr, "pin 模式需 -image")

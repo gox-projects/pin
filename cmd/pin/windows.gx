@@ -1791,3 +1791,116 @@ func absInt(v int) int {
 	}
 	return v
 }
+
+
+// runTrimVideo 录屏剪辑窗（独立子进程）：海报预览 + 时间轴双拖拽手柄，
+// 「剪辑保存」ffmpeg 重编码精准裁剪（原地替换），「完整保存」直接关闭。
+func runTrimVideo(videoPath string) {
+	bootStage("trim: begin")
+	dur, _, err := rb.VideoInfo(videoPath)
+	if err != nil || dur <= 0 {
+		fmt.Fprintln(os.Stderr, "剪辑窗：读取视频时长失败:", err)
+		os.Exit(1)
+	}
+	posterPath := filepath.Join(os.TempDir(), fmt.Sprintf("pin-trim-poster-%d.png", time.Now().UnixNano()))
+	defer os.Remove(posterPath)
+	if err := rb.VideoPoster(videoPath, posterPath); err == nil {
+		if img, err2 := loadImageRGBA(posterPath); err2 == nil {
+			if u, err3 := rgbaToDataURI(img); err3 == nil {
+				setTrimPoster(u)
+			}
+		}
+	}
+	setTrimVideo(videoPath)
+	setTrimDur(dur)
+	setTrimStart(0)
+	setTrimEnd(dur)
+	handle := app.Use(rb.NewBackend())
+	a, err := handle.Render(func() any { return TrimWindow(scene.Props{}) }, app.WindowConfig{
+		Title: "Pin 剪辑", Width: 640, Height: 500,
+		Decorated: app.NoDecorations(), AlwaysOnTop: true,
+	})
+	bootStage("trim: window rendered")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "剪辑窗创建失败:", err)
+		os.Exit(1)
+	}
+	defer handle.Close()
+	Win := handle.WindowOf(a).(*rb.Window)
+
+	// 时间轴拖拽：按下选最近手柄，移动跟手；坐标→时间由信号承载。
+	dragStart := false // true=拖起点（绿），false=拖终点（红）
+	barTime := func(x int) float64 {
+		d := trimDur()
+		if d <= 0 {
+			return 0
+		}
+		return clampT(float64(x-TrimBarX) / float64(TrimBarW) * d)
+	}
+	Win.SetDispatcher(func(ev rb.InputEvent) {
+		root := a.Instance().Root()
+		if root == nil {
+			return
+		}
+		// 按钮点击交给 GX 组件层（ActionButton → runAction → DoAction）。
+		if ev.Kind == "click" {
+			if n := findNode(root, ev.NodeID); n != nil {
+				widgets.Focus(n)
+				n.DispatchBubble("onClick", scene.EventContext{
+					Raw: "rust-pointer",
+					Synthetic: &scene.SyntheticEvent{
+						Type: scene.EvClick, NativeName: "onClick",
+						Target: n, CurrentTarget: n,
+						X: float64(ev.X), Y: float64(ev.Y),
+					},
+				})
+			}
+			return
+		}
+		px, py := int(ev.X), int(ev.Y)
+		switch ev.Kind {
+		case "pointer_down":
+			sx, ex := trimHandleX(clampT(trimStart())), trimHandleX(clampT(trimEnd()))
+			if absInt(px-sx) <= absInt(px-ex) {
+				dragStart = true
+				setTrimStart(minF(barTime(px), trimEnd()-0.1))
+			} else {
+				dragStart = false
+				setTrimEnd(maxF(barTime(px), trimStart()+0.1))
+			}
+			_ = a.DrawNow()
+		case "pointer_move":
+			if dragStart {
+				setTrimStart(minF(barTime(px), trimEnd()-0.1))
+			} else if inTrimBar(px, py) {
+				setTrimEnd(maxF(barTime(px), trimStart()+0.1))
+			}
+			_ = a.DrawNow()
+		case "key":
+			if ev.Text == "Escape" || ev.Text == "Return" || ev.Text == "Enter" {
+				_ = handle.Close()
+			}
+		}
+	})
+	_ = Win
+	_ = handle.Run()
+}
+
+// inTrimBar 指针是否落在时间轴交互带内。
+func inTrimBar(x, y int) bool {
+	return y >= TrimBarY-8 && y <= TrimBarY+26 && x >= TrimBarX-8 && x <= TrimBarX+TrimBarW+8
+}
+
+func minF(a, b float64) float64 {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func maxF(a, b float64) float64 {
+	if a > b {
+		return a
+	}
+	return b
+}

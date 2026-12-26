@@ -17,6 +17,8 @@ func chooseColorFmt(f int) {
 
 func chooseRecFormat(f string) { setRecFormat(f) }
 
+func chooseRecAudio(on bool) { setRecAudio(on) }
+
 func chooseOCRLang(lang string) { setOcrLang(lang) }
 
 func doCopyOCRLine(id string) { DoAction("ocr_copy_line:" + id) }

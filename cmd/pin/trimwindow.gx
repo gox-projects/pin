@@ -1,0 +1,84 @@
+// trimwindow.gx 录屏剪辑窗：海报预览 + 时间轴双拖拽手柄 + 起止精修 + 保存。
+// 时间轴几何常量（TrimBarX/W/Y）供 Go 派发器做命中与拖拽换算，勿随意改动。
+// 注意：动态值必须以内联函数调用形式出现在模板表达式里（trimStartX() 等），
+// 顶层 let 求值一次会被 GX 响应式系统冻结。
+package main
+
+import (
+    "fmt"
+
+    scene "github.com/robertpanvip/gox-core/runtime/scene"
+)
+
+// 时间轴几何（窗口坐标）。
+const TrimBarX = 40
+const TrimBarW = 560
+
+// TrimBarY 时间轴纵向位置（窗口坐标，命中测试用）。
+const TrimBarY = 344
+
+// trimTimeStr 秒 → "m:ss.t"。
+pub func trimTimeStr(t float64) string {
+    if t < 0 {
+        t = 0
+    }
+    m := int(t) / 60
+    s := t - float64(m*60)
+    return fmt.sprintf("%d:%04.1f", m, s)
+}
+
+// clampT 把时间夹紧到 [0, dur]。
+func clampT(t float64) float64 {
+    d := trimDur()
+    if t < 0 {
+        return 0
+    }
+    if d > 0 && t > d {
+        return d
+    }
+    return t
+}
+
+func trimHandleX(t float64) int {
+    d := trimDur()
+    if d <= 0 {
+        return TrimBarX
+    }
+    x := TrimBarX + int(t/d*float64(TrimBarW))
+    if x < TrimBarX {
+        x = TrimBarX
+    }
+    if x > TrimBarX+TrimBarW {
+        x = TrimBarX + TrimBarW
+    }
+    return x
+}
+
+// TrimWindow 剪辑窗主组件（所有时间值经内联函数读取，保持响应式）。
+pub func TrimWindow(props scene.Props) *scene.Instance {
+    return <div width="100%" height="100%" bg="#0b0b0d" flex-direction="column" align-Items="center" gap="10" padding="18">
+        <span color="#f5f5f7" font-size="14" weight="bold">剪辑录屏</span>
+        <img src={trimPoster()} width="560" height="300"/>
+        <div width="640" height="34">
+            <div position="absolute" left={fmt.sprint(TrimBarX)} top="16" width={fmt.sprint(TrimBarW)} height="6" bg="#2a2a2e" corner-radius="3"/>
+            <div position="absolute" left={fmt.sprint(trimHandleX(trimStart()))} top="14" width={fmt.sprint(maxInt(1, trimHandleX(trimEnd()) - trimHandleX(trimStart())))} height="10" bg="#0a84ff" corner-radius="5"/>
+            <div position="absolute" left={fmt.sprint(trimHandleX(trimStart()) - 8)} top="8" width="16" height="16" bg="#30d158" corner-radius="8"/>
+            <div position="absolute" left={fmt.sprint(trimHandleX(trimEnd()) - 8)} top="8" width="16" height="16" bg="#ff453a" corner-radius="8"/>
+        </div>
+        <div flex-direction="row" gap="16" align-Items="center">
+            <span color="#30d158" font-size="12" weight="bold">{trimTimeStr(clampT(trimStart()))}</span>
+            <span color="#f5f5f7" font-size="12">{trimTimeStr(clampT(trimEnd()) - clampT(trimStart()))}</span>
+            <span color="#ff453a" font-size="12" weight="bold">{trimTimeStr(clampT(trimEnd()))}</span>
+        </div>
+        if trimMsg() != "" {
+            <span color="#ff9f0a" font-size="11">{trimMsg()}</span>
+        }
+        if trimSaving() {
+            <span color="#6e6e73" font-size="11">剪辑编码中…</span>
+        }
+        <div flex-direction="row" gap="10">
+            <ActionButton label="剪辑保存" act="trim_save" primary={true}/>
+            <ActionButton label="完整保存" act="trim_keep" primary={false}/>
+        </div>
+    </div>
+}

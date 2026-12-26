@@ -155,6 +155,7 @@ pub func App(props scene.Props) *scene.Instance {
                     <div gx-role="button" cursor="pointer" onClick={() => chooseRecFormat("mp4")} bg={PickStr(recFormat == "mp4", cAccentDim, cSurface)} border={cLine} border-width="1" border-radius={radSmall} corner-style={cornerStyle} height="24" padding="0 9"><span color={cText} font-size="10">MP4</span></div>
                     <div gx-role="button" cursor="pointer" onClick={() => chooseRecFormat("gif")} bg={PickStr(recFormat == "gif", cAccentDim, cSurface)} border={cLine} border-width="1" border-radius={radSmall} corner-style={cornerStyle} height="24" padding="0 9"><span color={cText} font-size="10">GIF</span></div>
                     <div gx-role="button" cursor="pointer" onClick={() => chooseRecFormat("webp")} bg={PickStr(recFormat == "webp", cAccentDim, cSurface)} border={cLine} border-width="1" border-radius={radSmall} corner-style={cornerStyle} height="24" padding="0 9"><span color={cText} font-size="10">WebP</span></div>
+                    <div gx-role="button" cursor="pointer" onClick={() => chooseRecAudio(!recAudio)} bg={PickStr(recAudio, cAccentDim, cSurface)} border={cLine} border-width="1" border-radius={radSmall} corner-style={cornerStyle} height="24" padding="0 9"><span color={cText} font-size="10">{PickStr(recAudio, "声音开", "声音关")}</span></div>
                 </div>
                 <ActionButton label={PickStr(recording, "停止录制", "开始录制")} act="record_toggle" primary={true}/>
                 if recPath != "" {
