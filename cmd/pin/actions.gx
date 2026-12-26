@@ -5,30 +5,30 @@ import (
     "fmt"
 )
 
-func SetTool(id string) {
+func chooseTool(id string) {
     setTool(id)
     setStatus(fmt.sprint("工具: ", id))
 }
 
-func SetColorFmt(f int) {
+func chooseColorFmt(f int) {
     setColorFmt(f)
     RefreshColor()
 }
 
-func SetRecFormat(f string) { setRecFormat(f) }
+func chooseRecFormat(f string) { setRecFormat(f) }
 
-func SetOCRLang(lang string) { setOcrLang(lang) }
+func chooseOCRLang(lang string) { setOcrLang(lang) }
 
-func CopyOCRLine(id string) { DoAction("ocr_copy_line:" + id) }
+func doCopyOCRLine(id string) { DoAction("ocr_copy_line:" + id) }
 
-func RunAction(act string) {
+func runAction(act string) {
     DoAction(act)
 }
 
-func OpenHistory(id string) {
+func openHistory(id string) {
     RestoreHistory(id)
 }
 
-func FocusPin(id string) {
+func focusPin(id string) {
     BringPinFront(id)
 }

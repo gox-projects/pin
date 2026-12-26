@@ -6,56 +6,56 @@ import (
     "fmt"
 )
 
-func SectionLabel(props scene.Props) *scene.Instance {
+pub func SectionLabel(props scene.Props) *scene.Instance {
     let text = scene.get[string](props, "text")()
-    return <span color={C_TEXT2} font-size="11" weight="bold" letter-spacing="0.6">{text}</span>
+    return <span color={cText2} font-size="11" weight="bold" letter-spacing="0.6">{text}</span>
 }
 
-func ToolButton(props scene.Props) *scene.Instance {
+pub func ToolButton(props scene.Props) *scene.Instance {
     let id = scene.get[string](props, "id")()
     let label = scene.get[string](props, "label")()
     let active = tool == id
-    return <div gx-role="button" cursor="pointer" onClick={() => SetTool(id)} bg={PickStr(active, C_ACCENT_DIM, C_SURFACE)} border={PickStr(active, C_ACCENT + "80", C_LINE)} border-width="1" border-radius={R_SMALL} corner-style={SQUI} height="28" padding="0 10" flex-direction="row" align-items="center" gap="6" width="100%">
-        <span bg={PickStr(active, C_ACCENT, C_TEXT3)} width="6" height="6" border-radius="999"/>
-        <span color={PickStr(active, C_TEXT, C_TEXT2)} font-size="12" weight={PickStr(active, "bold", "normal")}>{label}</span>
+    return <div gx-role="button" cursor="pointer" onClick={() => chooseTool(id)} bg={PickStr(active, cAccentDim, cSurface)} border={PickStr(active, cAccent + "80", cLine)} border-width="1" border-radius={radSmall} corner-style={cornerStyle} height="28" padding="0 10" flex-direction="row" align-items="center" gap="6" width="100%">
+        <span bg={PickStr(active, cAccent, cText3)} width="6" height="6" border-radius="999"/>
+        <span color={PickStr(active, cText, cText2)} font-size="12" weight={PickStr(active, "bold", "normal")}>{label}</span>
     </div>
 }
 
-func ActionButton(props scene.Props) *scene.Instance {
+pub func ActionButton(props scene.Props) *scene.Instance {
     let label = scene.get[string](props, "label")()
     let act = scene.get[string](props, "act")()
     let primary = scene.get[bool](props, "primary")()
-    return <div gx-role="button" cursor="pointer" onClick={() => RunAction(act)} bg={PickStr(primary, C_ACCENT, C_SURFACE_2)} border={PickStr(primary, C_ACCENT, C_LINE)} border-width="1" height="28" border-radius={R_SMALL} corner-style={SQUI} padding="0 12" flex-direction="column" align-items="center" justify-content="center">
-        <span color={PickStr(primary, "#ffffff", C_TEXT)} font-size="12" weight="bold">{label}</span>
+    return <div gx-role="button" cursor="pointer" onClick={() => runAction(act)} bg={PickStr(primary, cAccent, cSurface2)} border={PickStr(primary, cAccent, cLine)} border-width="1" height="28" border-radius={radSmall} corner-style={cornerStyle} padding="0 12" flex-direction="column" align-items="center" justify-content="center">
+        <span color={PickStr(primary, "#ffffff", cText)} font-size="12" weight="bold">{label}</span>
     </div>
 }
 
-func ShotRow(props scene.Props) *scene.Instance {
+pub func ShotRow(props scene.Props) *scene.Instance {
     let item = scene.get[ShotInfo](props, "item")()
-    return <div gx-role="button" cursor="pointer" onClick={() => OpenHistory(item.ID)} bg={C_SURFACE} border={C_LINE} border-width="1" border-radius={R_SMALL} corner-style={SQUI} padding="8 10" flex-direction="row" align-items="center" justify-content="space-between" width="100%">
+    return <div gx-role="button" cursor="pointer" onClick={() => openHistory(item.ID)} bg={cSurface} border={cLine} border-width="1" border-radius={radSmall} corner-style={cornerStyle} padding="8 10" flex-direction="row" align-items="center" justify-content="space-between" width="100%">
         <div flex-direction="column" gap="2">
-            <span color={C_TEXT} font-size="11" weight="bold">{fmt.sprint(item.Source, " · ", item.Width, "×", item.Height)}</span>
-            <span color={C_TEXT3} font-size="10">{item.Time}</span>
+            <span color={cText} font-size="11" weight="bold">{fmt.sprint(item.Source, " · ", item.Width, "×", item.Height)}</span>
+            <span color={cText3} font-size="10">{item.Time}</span>
         </div>
-        <span color={C_ACCENT} font-size="10" weight="bold">打开</span>
+        <span color={cAccent} font-size="10" weight="bold">打开</span>
     </div>
 }
 
-func OCRLineRow(props scene.Props) *scene.Instance {
+pub func OCRLineRow(props scene.Props) *scene.Instance {
     let item = scene.get[OCRLineView](props, "item")()
-    return <div gx-role="button" cursor="pointer" onClick={() => CopyOCRLine(item.ID)} bg={C_SURFACE_2} border={C_LINE} border-width="1" border-radius="6" corner-style={SQUI} padding="5 7" width="100%">
-        <span color={C_TEXT} font-size="10">{item.Text}</span>
+    return <div gx-role="button" cursor="pointer" onClick={() => doCopyOCRLine(item.ID)} bg={cSurface2} border={cLine} border-width="1" border-radius="6" corner-style={cornerStyle} padding="5 7" width="100%">
+        <span color={cText} font-size="10">{item.Text}</span>
     </div>
 }
 
-func PinRow(props scene.Props) *scene.Instance {
+pub func PinRow(props scene.Props) *scene.Instance {
     let id = scene.get[string](props, "id")()
     let item = scene.get[PinInfo](props, "item")()
-    return <div gx-role="button" cursor="pointer" onClick={() => FocusPin(id)} bg={C_SURFACE} border={C_LINE} border-width="1" border-radius={R_SMALL} corner-style={SQUI} padding="8 10" flex-direction="row" align-items="center" justify-content="space-between" width="100%">
+    return <div gx-role="button" cursor="pointer" onClick={() => focusPin(id)} bg={cSurface} border={cLine} border-width="1" border-radius={radSmall} corner-style={cornerStyle} padding="8 10" flex-direction="row" align-items="center" justify-content="space-between" width="100%">
         <div flex-direction="column" gap="2">
-            <span color={C_TEXT} font-size="11" weight="bold">{fmt.sprint("Pin #", item.Z, " · ", item.Width, "×", item.Height)}</span>
-            <span color={C_TEXT3} font-size="10">{item.Title}</span>
+            <span color={cText} font-size="11" weight="bold">{fmt.sprint("Pin #", item.Z, " · ", item.Width, "×", item.Height)}</span>
+            <span color={cText3} font-size="10">{item.Title}</span>
         </div>
-        <span color={C_GREEN} font-size="10" weight="bold">置顶</span>
+        <span color={cGreen} font-size="10" weight="bold">置顶</span>
     </div>
 }

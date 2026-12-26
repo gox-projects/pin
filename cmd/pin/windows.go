@@ -312,7 +312,7 @@ func runOverlay(outPath string) {
 		os.Exit(1)
 	}
 	handle := app.Use(rb.NewBackend())
-	_, err = handle.Render(func() any { return p_Overlay(scene.Props{}) }, app.WindowConfig{
+	_, err = handle.Render(func() any { return Overlay(scene.Props{}) }, app.WindowConfig{
 		Title: "Pin 框选", Width: sc.Bounds.Width, Height: sc.Bounds.Height,
 		X: sc.Bounds.X, Y: sc.Bounds.Y,
 		Decorated: app.NoDecorations(), Transparent: true, AlwaysOnTop: true,
@@ -463,7 +463,7 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 	}
 
 	handle := app.Use(rb.NewBackend())
-	a, err := handle.Render(func() any { return p_EditorCanvas(scene.Props{}) }, app.WindowConfig{
+	a, err := handle.Render(func() any { return EditorCanvas(scene.Props{}) }, app.WindowConfig{
 		Title: fmt.Sprintf("Pin 标注 · %d×%d（拖拽绘制 / Ctrl+Z 撤销 / Ctrl+S 保存 / Esc 关闭）", iw, ih),
 		Width: w, Height: h,
 	})
@@ -659,7 +659,7 @@ func runPinWindow(imagePath, id string, x, y, w, h int) {
 		os.Exit(1)
 	}
 	handle := app.Use(rb.NewBackend())
-	a, err := handle.Render(func() any { return p_PinCanvas(scene.Props{"uri": uri}) }, app.WindowConfig{
+	a, err := handle.Render(func() any { return PinCanvas(scene.Props{"uri": uri}) }, app.WindowConfig{
 		Title: "Pin 贴图", Width: w, Height: h, X: x, Y: y,
 		Decorated: app.NoDecorations(), Transparent: true, AlwaysOnTop: true,
 		Opacity: 0.96,
