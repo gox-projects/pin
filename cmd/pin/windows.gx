@@ -101,6 +101,7 @@ func runToolbar() {
 			{ID: "pin-window", Label: "窗口截图 (F2)", Accelerator: "F2", OnClick: shotWindowUnderCursor},
 			{ID: "pin-full", Label: "全屏截图 (F3)", Accelerator: "F3", OnClick: func() { DoAction("shot_full") }},
 			{ID: "pin-picker", Label: "屏幕取色 (F4)", Accelerator: "F4", OnClick: armColorPicker},
+			{ID: "pin-longshot", Label: "长截图 (F8)", Accelerator: "F8", OnClick: beginLongshot},
 			{ID: "pin-record", Label: "开始/停止录屏 (F5)", Accelerator: "F5", OnClick: toggleRecord},
 			{ID: "pin-settings", Label: "设置…", OnClick: openSettingsWindow},
 			{ID: "pin-sep", Separator: true},
@@ -364,6 +365,19 @@ func onGlobalInput(ev pin.GlobalInputEvent) {
 			DoAction("pin_desktop")
 		case "F7":
 			DoAction("ocr_run")
+		case "F8":
+			if !longshotActive() {
+				beginLongshot()
+			}
+		case "Enter", "Return":
+			// 长截图捕获中：Enter 结束捕获并拼接
+			if longshotActive() {
+				longshotFinish(true)
+			}
+		case "Escape":
+			if longshotActive() {
+				longshotFinish(false)
+			}
 		}
 	}
 }
@@ -415,6 +429,29 @@ func waitForRegion(out string, timeout time.Duration) (regionResult, bool) {
 }
 
 func beginRegionSelect() {
+	beginRegionFlow(func(r regionResult) {
+		debugf("region: 选区 %dx%d@(%d,%d)，开始抓屏", r.W, r.H, r.X, r.Y)
+		shot, err := eng().Capture.ScreenRect(r.X, r.Y, r.W, r.H)
+		if err != nil {
+			setStatusMsg("error", "区域抓屏失败: %v", err)
+			return
+		}
+		debugf("region: 抓屏完成")
+		loadShot(shot)
+		openEditorProcess(shot, r.X, r.Y)
+	})
+}
+
+// beginLongshot 长截图（F8）：先框选区域，随后进入滚动捕获——用户滚动页面，
+// 每 280ms 抓一帧，Enter 完成 / Esc 取消；连续两帧未滚动自动判页底结束。
+func beginLongshot() {
+	beginRegionFlow(func(r regionResult) {
+		runLongshotCapture(r)
+	})
+}
+
+// beginRegionFlow 框选区域后回调 cb（取消时不回调）。
+func beginRegionFlow(cb func(regionResult)) {
 	if !overlayRunning.CompareAndSwap(false, true) {
 		return
 	}
@@ -452,16 +489,104 @@ func beginRegionSelect() {
 			setStatusMsg("idle", "已取消框选")
 			return
 		}
-		debugf("region: 选区 %dx%d@(%d,%d)，开始抓屏", r.W, r.H, r.X, r.Y)
-		shot, err := eng().Capture.ScreenRect(r.X, r.Y, r.W, r.H)
-		if err != nil {
-			setStatusMsg("error", "区域抓屏失败: %v", err)
-			return
-		}
-		debugf("region: 抓屏完成")
-		loadShot(shot)
-		openEditorProcess(shot, r.X, r.Y)
+		cb(r)
 	}()
+}
+
+// ---- 长截图会话 ----
+
+var (
+	lsMu     sync.Mutex
+	lsStop   chan struct{} // 当前长截图会话的停止信号（nil = 无会话）
+	lsCancel bool          // 当次会话是否被取消
+)
+
+// longshotActive 返回是否有进行中的长截图会话。
+func longshotActive() bool {
+	lsMu.Lock()
+	defer lsMu.Unlock()
+	return lsStop != nil
+}
+
+// longshotFinish 结束当前会话（finish=true 正常完成，false 取消）。
+func longshotFinish(finish bool) {
+	lsMu.Lock()
+	defer lsMu.Unlock()
+	if lsStop != nil {
+		lsCancel = !finish
+		close(lsStop)
+		lsStop = nil
+	}
+}
+
+// runLongshotCapture 滚动捕获主循环：固定区域抓帧 → Enter/Esc 结束 → 拼接进编辑器。
+func runLongshotCapture(r regionResult) {
+	stop := make(chan struct{})
+	lsMu.Lock()
+	lsStop = stop
+	lsCancel = false
+	lsMu.Unlock()
+	var frames []*image.RGBA
+	setStatusMsg("ok", "长截图：滚动页面，Enter 完成（Esc 取消）")
+	interval := time.NewTicker(280 * time.Millisecond)
+	defer interval.Stop()
+	quiet := 0
+loop:
+	for {
+		select {
+		case <-stop:
+			break loop
+		case <-interval.C:
+			shot, err := eng().Capture.ScreenRect(r.X, r.Y, r.W, r.H)
+			if err != nil {
+				continue
+			}
+			frames = append(frames, shot.Image)
+			// 页底检测：连续 4 帧（约 1.1s）位移为 0，留出用户开始滚动的时间
+			if n := len(frames); n >= 2 {
+				if dy, ok := pin.ScrollDelta(frames[n-2], frames[n-1]); ok && dy == 0 {
+					quiet++
+					if quiet >= 4 {
+						debugf("longshot: 连续未滚动，判定页底，共 %d 帧", len(frames))
+						break loop
+					}
+				} else {
+					quiet = 0
+				}
+			}
+			if len(frames) >= 100 {
+				debugf("longshot: 达到帧数上限")
+				break loop
+			}
+		}
+	}
+	lsMu.Lock()
+	lsStop = nil
+	cancelled := lsCancel
+	lsMu.Unlock()
+	if cancelled {
+		setStatusMsg("idle", "已取消长截图")
+		return
+	}
+	if len(frames) == 0 {
+		setStatusMsg("idle", "长截图未捕获到画面")
+		return
+	}
+	debugf("longshot: 拼接 %d 帧…", len(frames))
+	out := pin.Stitch(frames)
+	if out == nil {
+		setStatusMsg("error", "长截图拼接失败")
+		return
+	}
+	debugf("longshot: 拼接完成 %dx%d", out.Bounds().Dx(), out.Bounds().Dy())
+	shot := &pin.Shot{
+		Image:  out,
+		Source: "region",
+		Title:  "长截图",
+		Rect:   rb.CaptureRect{X: r.X, Y: r.Y, Width: r.W, Height: r.H},
+	}
+	loadShot(shot)
+	openEditorProcess(shot, r.X, r.Y)
 }
 
 // runOverlay 全屏框选覆盖层（GX 场景树版）。

@@ -1,0 +1,146 @@
+// longshot.gx 长截图（滚动拼接）引擎。
+//
+// 流程：固定选区连续抓帧（用户滚动页面）→ 相邻帧重叠对齐（行差异搜索
+// 滚动位移 dy）→ 拼接去重 → 长图进编辑器。
+//
+// 对齐算法：候选 dy ∈ [0, h-overlapMin]，在采样列上计算两帧重叠区的平均
+// 绝对差（L1），取最小者；dy=0 表示页面未滚动（连续两帧如此视为到页底）。
+// 固定元素（吸顶导航/滚动条）会在最优 dy 下与动态内容一致匹配，属 v1 已知
+// 限制——输出仍正确（吸顶行被当作内容拼一次），只是滚动条可能残留。
+package pin
+
+import (
+	"image"
+)
+
+const (
+	lsOverlapMin   = 24   // 最小重叠行数（小于此无法可靠对齐）
+	lsSampleStep   = 7    // 像素采样步长（列+行，加速 ~50 倍）
+	lsMaxFrames    = 100  // 帧数上限
+	lsMaxHeight    = 30000 // 输出高度上限
+	lsEndQuietFrames = 2  // 连续 N 帧 dy=0 判定到页底
+)
+
+// bestScrollOffset 返回 b 相对 a 的滚动位移 dy ∈ [0, h-overlapMin]
+// （内容向下滚 dy 行，b[y] ≈ a[y-dy]）；frame 均为同尺寸选区帧。
+// ok=false 表示帧无效。
+func bestScrollOffset(a, b *image.RGBA) (dy int, ok bool) {
+	if a == nil || b == nil {
+		return 0, false
+	}
+	h := a.Bounds().Dy()
+	w := a.Bounds().Dx()
+	if h <= lsOverlapMin || w <= 0 || a.Bounds() != b.Bounds() {
+		return 0, false
+	}
+	best, bestErr := -1, int64(1<<62)
+	for cand := 0; cand <= h-lsOverlapMin; cand++ {
+		var sum, n int64
+		// 重叠区：a[cand..h) vs b[0..h-cand)，采样步进
+		for y := cand; y < h; y += lsSampleStep {
+			rowA := a.Pix[y*a.Stride:]
+			rowB := b.Pix[(y-cand)*b.Stride:]
+			for x := 0; x < w; x += lsSampleStep {
+				o := x * 4
+				sum += absI(int(rowA[o])-int(rowB[o])) + absI(int(rowA[o+1])-int(rowB[o+1])) + absI(int(rowA[o+2])-int(rowB[o+2]))
+				n += 3
+			}
+		}
+		if n == 0 {
+			continue
+		}
+		err := sum / n
+		if err < bestErr {
+			bestErr, best = err, cand
+		}
+		if cand == 0 && bestErr == 0 {
+			break // 完全静止，提前收敛
+		}
+	}
+	return best, best >= 0
+}
+
+func absI(v int) int64 {
+	if v < 0 {
+		return int64(-v)
+	}
+	return int64(v)
+}
+
+// ScrollDelta 返回 b 相对 a 的滚动位移（供采集循环判页底：连续为 0 即到底）。
+pub func ScrollDelta(a, b *image.RGBA) (int, bool) {
+	return bestScrollOffset(a, b)
+}
+
+// Stitch 拼接选区帧序列为长图。首帧全保留；后续每帧只追加 dy 之后的新内容。
+// 连续 lsEndQuietFrames 帧 dy=0（未滚动）自动截断；返回 nil 表示无法拼接。
+pub func Stitch(frames []*image.RGBA) *image.RGBA {
+	var good []*image.RGBA
+	for _, f := range frames {
+		if f != nil && f.Bounds().Dx() > 0 && f.Bounds().Dy() > 0 {
+			good = append(good, f)
+		}
+	}
+	if len(good) == 0 {
+		return nil
+	}
+	if len(good) == 1 {
+		return good[0]
+	}
+	w := good[0].Bounds().Dx()
+	h0 := good[0].Bounds().Dy()
+	// 帧间位移 dy = 相邻帧滚动量；每帧新增内容 = 帧底部 dy 行（local [h-dy, h)）
+	dys := make([]int, len(good))
+	quiet := 0
+	total := h0
+	for i := 1; i < len(good); i++ {
+		dy, ok := bestScrollOffset(good[i-1], good[i])
+		if !ok || total >= lsMaxHeight {
+			break
+		}
+		dys[i] = dy
+		if dy == 0 {
+			quiet++
+			if quiet >= lsEndQuietFrames {
+				break // 页底：连续两帧未滚动
+			}
+			continue // 未滚动：无新内容
+		}
+		quiet = 0
+		total += dy
+	}
+	if total > lsMaxHeight {
+		total = lsMaxHeight
+	}
+	out := image.NewRGBA(image.Rect(0, 0, w, total))
+	copyRows(out, 0, good[0], 0, h0)
+	y := h0
+	for i := 1; i < len(good) && y < total; i++ {
+		dy := dys[i]
+		h := good[i].Bounds().Dy()
+		if dy == 0 || dy > h {
+			continue
+		}
+		n := dy
+		if n > total-y {
+			n = total - y
+		}
+		if n > 0 {
+			copyRows(out, y, good[i], h-dy, n)
+			y += n
+		}
+	}
+	return out
+}
+
+// copyRows 把 src 从 srcY 起的 n 行拷到 dst 的 dstY 起。
+func copyRows(dst *image.RGBA, dstY int, src *image.RGBA, srcY, n int) {
+	w := src.Bounds().Dx()
+	for k := 0; k < n; k++ {
+		sy, dy2 := srcY+k, dstY+k
+		if sy >= src.Bounds().Dy() || dy2 >= dst.Bounds().Dy() {
+			return
+		}
+		copy(dst.Pix[dy2*dst.Stride:dy2*dst.Stride+w*4], src.Pix[sy*src.Stride:sy*src.Stride+w*4])
+	}
+}
