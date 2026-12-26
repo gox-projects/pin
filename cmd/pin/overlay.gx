@@ -31,6 +31,10 @@ pub func EditorCanvas(props scene.Props) *scene.Instance {
         </div>
         <div gx-role="portal">
             <div position="absolute" top="0" left="0" right="0" bottom="0">
+                // 截图区红色描边：画在图片之上，与桌面明确区分（PixPin 式）。
+                if editorURI != "" {
+                    <div position="absolute" left={fmt.sprint(imgX)} top={fmt.sprint(imgY)} width={fmt.sprint(imgW)} height={fmt.sprint(imgH)} border="#FF3B30" border-width="3"/>
+                }
                 if editorPanel == "color" {
                     <EditorPanel kind="color"/>
                 }

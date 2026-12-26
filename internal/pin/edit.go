@@ -13,25 +13,25 @@ import (
 
 // Shape 是一条几何标注，字段与 Rust gx_annotate_draw 的 JSON 对齐。
 type Shape struct {
-	Type   string      `json:"type"`             // rect / ellipse / line / arrow / brush
-	X      *float64    `json:"x,omitempty"`
-	Y      *float64    `json:"y,omitempty"`
-	Width  *float64    `json:"width,omitempty"`
-	Height *float64    `json:"height,omitempty"`
-	X1     *float64    `json:"x1,omitempty"`
-	Y1     *float64    `json:"y1,omitempty"`
-	X2     *float64    `json:"x2,omitempty"`
-	Y2     *float64    `json:"y2,omitempty"`
-	Stroke *float64    `json:"stroke,omitempty"`
-	Color  string      `json:"color,omitempty"`  // #RRGGBB
-	Fill   bool        `json:"fill,omitempty"`
+	Type   string       `json:"type"` // rect / ellipse / line / arrow / brush
+	X      *float64     `json:"x,omitempty"`
+	Y      *float64     `json:"y,omitempty"`
+	Width  *float64     `json:"width,omitempty"`
+	Height *float64     `json:"height,omitempty"`
+	X1     *float64     `json:"x1,omitempty"`
+	Y1     *float64     `json:"y1,omitempty"`
+	X2     *float64     `json:"x2,omitempty"`
+	Y2     *float64     `json:"y2,omitempty"`
+	Stroke *float64     `json:"stroke,omitempty"`
+	Color  string       `json:"color,omitempty"` // #RRGGBB
+	Fill   bool         `json:"fill,omitempty"`
 	Points [][2]float64 `json:"points,omitempty"` // brush 折线
 }
 
 // FilterOp 是一次滤镜操作。
 type FilterOp struct {
 	Rect  image.Rectangle
-	Kind  int     // rb.FilterMosaic / FilterBlur / FilterSpotlight
+	Kind  int // rb.FilterMosaic / FilterBlur / FilterSpotlight
 	Param float32
 }
 
@@ -168,6 +168,21 @@ func (e *Editor) Result() *image.RGBA {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	return cloneRGBA(e.current)
+}
+
+// PreviewShape 返回叠加了一个「绘制中」形状的工作图副本——只用于拖拽实时
+// 预览，不修改编辑器状态、不进撤销栈（形状由 DrawAnnotations 临时渲染）。
+func (e *Editor) PreviewShape(s Shape) *image.RGBA {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.current == nil {
+		return nil
+	}
+	out := cloneRGBA(e.current)
+	if data, err := json.Marshal([]Shape{s}); err == nil {
+		_ = rb.DrawAnnotations(out, string(data))
+	}
+	return out
 }
 
 // ColorAt 从当前工作图取色并按 fmt 格式化（HEX/RGB/HSL/HSV/RGBA）。

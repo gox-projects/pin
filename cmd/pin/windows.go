@@ -579,6 +579,7 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 	var drawing bool
 	var sx0, sy0 int
 	var pts [][2]float64
+	var lastPX, lastPY int
 	refresh := func() {
 		result := ed.Result()
 		if result == nil {
@@ -590,6 +591,42 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 		}
 		setEditorURI(u)
 		_ = a.DrawNow()
+	}
+	// previewFromImage 实时预览：把「当前帧 + 绘制中形状」直接上屏（不进撤销栈）。
+	previewFromImage := func(img *image.RGBA) {
+		if img == nil {
+			return
+		}
+		u, err := rgbaToDataURI(img)
+		if err != nil {
+			return
+		}
+		setEditorURI(u)
+		_ = a.DrawNow()
+	}
+	// previewShape 按当前工具构造「绘制中」形状（滤镜/OCR 选取无预览）。
+	previewShape := func(x, y int) *pin.Shape {
+		sw := float64(stroke())
+		clr := color()
+		var s pin.Shape
+		switch tool() {
+		case "rect":
+			s = pin.RectShape(float64(minInt(sx0, x)), float64(minInt(sy0, y)),
+				float64(absInt(x-sx0)), float64(absInt(y-sy0)), sw, clr, false)
+		case "ellipse":
+			s = pin.EllipseShape(float64(minInt(sx0, x)), float64(minInt(sy0, y)),
+				float64(absInt(x-sx0)), float64(absInt(y-sy0)), sw, clr, false)
+		case "line", "arrow":
+			s = pin.LineShape(float64(sx0), float64(sy0), float64(x), float64(y), sw, clr, tool() == "arrow")
+		case "brush":
+			if len(pts) < 2 {
+				return nil
+			}
+			s = pin.BrushShape(pts, sw, clr)
+		default:
+			return nil
+		}
+		return &s
 	}
 	save := func() {
 		if result := ed.Result(); result != nil {
@@ -647,10 +684,16 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 		switch ev.Kind {
 		case "pointer_down":
 			drawing, sx0, sy0 = true, x, y
+			lastPX, lastPY = x, y
 			pts = [][2]float64{{float64(x), float64(y)}}
 		case "pointer_move":
 			if drawing {
 				pts = append(pts, [2]float64{float64(x), float64(y)})
+				// 实时预览：位移 >= 3px 才重渲染，避免高频 move 卡顿。
+				if s := previewShape(x, y); s != nil && absInt(x-lastPX)+absInt(y-lastPY) >= 3 {
+					lastPX, lastPY = x, y
+					previewFromImage(ed.PreviewShape(*s))
+				}
 			}
 		case "pointer_up":
 			if !drawing {
