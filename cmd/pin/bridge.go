@@ -24,8 +24,8 @@ import (
 	"github.com/robertpanvip/gox-core/runtime/app"
 	"github.com/robertpanvip/gox-core/runtime/probe"
 	scene "github.com/robertpanvip/gox-core/runtime/scene"
-	"github.com/robertpanvip/gox-core/widgets"
 	"github.com/robertpanvip/gox-core/runtime/signal"
+	"github.com/robertpanvip/gox-core/widgets"
 
 	"github.com/gox-projects/pin/internal/pin"
 )
@@ -56,48 +56,48 @@ type OCRLineView struct {
 
 // ---- signal setter（GX sig 生成同名函数：读 foo()，写 foo(v)）----
 
-func setTool(v string)        { tool(v) }
-func setStroke(v int)         { stroke(v) }
-func setColor(v string)       { color(v) }
-func setColorFmt(v int)       { colorFmt(v) }
-func setMosaic(v int)         { mosaic(v) }
-func setBlur(v int)           { blur(v) }
-func setShotURI(v string)     { shotURI(v) }
-func setShotInfo(v string)    { shotInfo(v) }
-func setShotW(v int)          { shotW(v) }
-func setShotH(v int)          { shotH(v) }
-func setShotCount(v int)      { shotCount(v) }
-func setPinCount(v int)       { pinCount(v) }
-func setPickedColor(v string) { pickedColor(v) }
-func setPickRGB(v string)     { pickRGB(v) }
-func setPickHSL(v string)     { pickHSL(v) }
-func setPickHSV(v string)     { pickHSV(v) }
-func setQrText(v string)      { qrText(v) }
-func setQrInput(v string)     { qrInput(v) }
-func setQrURI(v string)       { qrURI(v) }
-func setOcrLang(v string)     { ocrLang(v) }
-func setOcrText(v string)     { ocrText(v) }
+func setTool(v string)            { tool(v) }
+func setStroke(v int)             { stroke(v) }
+func setColor(v string)           { color(v) }
+func setColorFmt(v int)           { colorFmt(v) }
+func setMosaic(v int)             { mosaic(v) }
+func setBlur(v int)               { blur(v) }
+func setShotURI(v string)         { shotURI(v) }
+func setShotInfo(v string)        { shotInfo(v) }
+func setShotW(v int)              { shotW(v) }
+func setShotH(v int)              { shotH(v) }
+func setShotCount(v int)          { shotCount(v) }
+func setPinCount(v int)           { pinCount(v) }
+func setPickedColor(v string)     { pickedColor(v) }
+func setPickRGB(v string)         { pickRGB(v) }
+func setPickHSL(v string)         { pickHSL(v) }
+func setPickHSV(v string)         { pickHSV(v) }
+func setQrText(v string)          { qrText(v) }
+func setQrInput(v string)         { qrInput(v) }
+func setQrURI(v string)           { qrURI(v) }
+func setOcrLang(v string)         { ocrLang(v) }
+func setOcrText(v string)         { ocrText(v) }
 func setOcrLines(v []OCRLineView) { ocrLines(v) }
-func setOcrMaskWords(v string) { ocrMaskWords(v) }
-func setRecFormat(v string)   { recFormat(v) }
-func setRecFPS(v int)         { recFPS(v) }
-func setRecording(v bool)     { recording(v) }
-func setRecPath(v string)     { recPath(v) }
-func setStatus(v string)      { status(v) }
-func setStatusKind(v string)  { statusKind(v) }
-func setHistory(v []ShotInfo) { history(v) }
-func setPins(v []PinInfo)     { pins(v) }
+func setOcrMaskWords(v string)    { ocrMaskWords(v) }
+func setRecFormat(v string)       { recFormat(v) }
+func setRecFPS(v int)             { recFPS(v) }
+func setRecording(v bool)         { recording(v) }
+func setRecPath(v string)         { recPath(v) }
+func setStatus(v string)          { status(v) }
+func setStatusKind(v string)      { statusKind(v) }
+func setHistory(v []ShotInfo)     { history(v) }
+func setPins(v []PinInfo)         { pins(v) }
 
-func setOvX(v int)        { ovX(v) }
-func setOvY(v int)        { ovY(v) }
-func setOvW(v int)        { ovW(v) }
-func setOvH(v int)        { ovH(v) }
-func setOvScreenW(v int)  { ovScreenW(v) }
-func setOvScreenH(v int)  { ovScreenH(v) }
-func setEditorURI(v string) { editorURI(v) }
-func setEditorW(v int)     { editorW(v) }
-func setEditorH(v int)     { editorH(v) }
-func setEditorTool(v string) { editorTool(v) }
+func setOvX(v int)            { ovX(v) }
+func setOvY(v int)            { ovY(v) }
+func setOvW(v int)            { ovW(v) }
+func setOvH(v int)            { ovH(v) }
+func setOvScreenW(v int)      { ovScreenW(v) }
+func setOvScreenH(v int)      { ovScreenH(v) }
+func setEditorURI(v string)   { editorURI(v) }
+func setEditorW(v int)        { editorW(v) }
+func setEditorH(v int)        { editorH(v) }
+func setEditorTool(v string)  { editorTool(v) }
 func setEditorPanel(v string) { editorPanel(v) }
 func setBarItems(v []BarItem) { barItems(v) }
 func setTbItems(v []TbItem)   { tbItems(v) }
@@ -178,10 +178,10 @@ type pinEngine struct {
 
 func newEngine() *pinEngine {
 	return &pinEngine{
-		capture:  pin.NewCaptureService(""),
-		board:    pin.NewBoard("", ""),
-		input:    pin.NewInputService(),
-		pinWins:  make(map[string]bool),
+		capture: pin.NewCaptureService(""),
+		board:   pin.NewBoard("", ""),
+		input:   pin.NewInputService(),
+		pinWins: make(map[string]bool),
 	}
 }
 
@@ -363,7 +363,7 @@ func DoAction(act string) {
 			setStatusMsg("error", "剪贴板无图片: %v", err)
 		}
 	case "stroke_2", "stroke_3", "stroke_5", "stroke_8":
-		setStroke(atoi(act[len("stroke_") : len(act)]))
+		setStroke(atoi(act[len("stroke_"):len(act)]))
 		setStatusMsg("idle", "笔宽 %d", stroke())
 	case "color_red", "color_green", "color_blue", "color_yellow", "color_white":
 		colors := map[string]string{
@@ -865,7 +865,9 @@ func runSelfTest() error {
 
 // Launch 是 GX main 的入口。
 func Launch(build func() any) {
+	bootStage("launch: begin")
 	mode := flag.String("mode", "main", "运行模式：main(常驻工具条) / settings / overlay / editor / pin")
+	standby := flag.Bool("standby", false, "预热待命模式：隐藏窗口创建后经 stdin 等触发（见 warm.go）")
 	offscreen := flag.Bool("offscreen", false, "离屏渲染真实场景树并输出截图")
 	outDir := flag.String("out", ".", "离屏输出目录或框选结果路径")
 	selfTest := flag.Bool("selftest", false, "在真实显示服务下逐项验证引擎能力")
@@ -885,6 +887,7 @@ func Launch(build func() any) {
 	editX := flag.Int("ex", -1, "editor 窗口 X（选区/窗口来源位置；-1 屏幕居中）")
 	editY := flag.Int("ey", -1, "editor 窗口 Y")
 	flag.Parse()
+	bootStage("launch: flags parsed")
 
 	if *selfTest {
 		if err := runSelfTest(); err != nil {
@@ -902,21 +905,36 @@ func Launch(build func() any) {
 	}
 	switch *mode {
 	case "overlay":
-		if os.Getenv("PIN_OVERLAY_GX") == "" && runOverlayNative(*outDir) {
+		// 待命模式强制走 GX 覆盖层（原生 X11 层不支持隐藏复用，本身已够快）。
+		if !*standby && os.Getenv("PIN_OVERLAY_GX") == "" && runOverlayNative(*outDir) {
 			break
 		}
-		runOverlay(*outDir)
+		runOverlay(*outDir, *standby)
 	case "editor":
+		if *standby {
+			runEditorStandby()
+			break
+		}
 		if *imagePath == "" {
 			fmt.Fprintln(os.Stderr, "editor 模式需 -image")
 			os.Exit(1)
 		}
 		t, c, s, f, m, b := *toolName, *colorHex, *strokeW, *colorFmtInt, *mosaicSize, *blurSize
-		if t == "" { t = tool() }
-		if c == "" { c = color() }
-		if s <= 0 { s = stroke() }
-		if m <= 0 { m = mosaic() }
-		if b <= 0 { b = blur() }
+		if t == "" {
+			t = tool()
+		}
+		if c == "" {
+			c = color()
+		}
+		if s <= 0 {
+			s = stroke()
+		}
+		if m <= 0 {
+			m = mosaic()
+		}
+		if b <= 0 {
+			b = blur()
+		}
 		runEditor(*imagePath, t, c, *ocrLangFlag, s, f, m, b, *editX, *editY)
 	case "pin":
 		if *imagePath == "" {
@@ -926,8 +944,12 @@ func Launch(build func() any) {
 		w, h := *winW, *winH
 		if w <= 0 || h <= 0 {
 			if img, err := loadImageRGBA(*imagePath); err == nil {
-				if w <= 0 { w = img.Bounds().Dx() }
-				if h <= 0 { h = img.Bounds().Dy() }
+				if w <= 0 {
+					w = img.Bounds().Dx()
+				}
+				if h <= 0 {
+					h = img.Bounds().Dy()
+				}
 			}
 		}
 		runPinWindow(*imagePath, *pinID, *winX, *winY, w, h)

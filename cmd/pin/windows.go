@@ -11,6 +11,7 @@ package main
 // 每个进程只渲染一扇窗口，完全符合后端单窗约束，且窗口崩溃互相隔离。
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
@@ -20,6 +21,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -61,11 +63,20 @@ func debugf(format string, args ...any) {
 	}
 }
 
+// bootT0 进程启动时刻；bootStage 打印各启动阶段耗时（PIN_DEBUG 下可见），
+// 用于定位「托盘点启动 → 窗口弹出慢」的瓶颈。
+var bootT0 = time.Now()
+
+func bootStage(name string) {
+	debugf("boot %-26s +%dms", name, time.Since(bootT0).Milliseconds())
+}
+
 // ---- 主进程 ----
 
 // runToolbar 常驻桌面小工具条（主进程）：置顶无边框胶囊 + 托盘 + 全局热键。
 func runToolbar() {
 	e := eng()
+	bootStage("toolbar: begin")
 	handle := app.Use(rb.NewBackend())
 	e.host = handle
 	publishToolbar()
@@ -74,6 +85,7 @@ func runToolbar() {
 		Title: "Pin 工具条", Width: barW, Height: tbBarH,
 		Decorated: app.NoDecorations(), AlwaysOnTop: true, Transparent: true,
 	})
+	bootStage("toolbar: window rendered")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "工具条窗口启动失败:", err)
 		os.Exit(1)
@@ -96,6 +108,8 @@ func runToolbar() {
 	}
 
 	startGlobalInput()
+	// 预热待命子进程（覆盖层 + 标注编辑器）：托盘/F1 触发时窗口立即上屏。
+	go prewarmStandbys()
 	_ = handle.Run()
 	e.input.Stop()
 	e.input.UnregisterHotkeys()
@@ -155,11 +169,13 @@ func wireToolbarDispatcher() {
 // runDesktop 设置窗子进程：完整设置面板（无托盘/全局热键，归常驻主进程管）。
 func runDesktop(build func() any) {
 	e := eng()
+	bootStage("settings: begin")
 	handle := app.Use(rb.NewBackend())
 	e.host = handle
 	mainApp, err := handle.Render(build, app.WindowConfig{
 		Title: "Pin 设置 · 截图 标注 贴图 OCR 录屏", Width: 1100, Height: 740,
 	})
+	bootStage("settings: window rendered")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "设置窗启动失败:", err)
 		os.Exit(1)
@@ -343,6 +359,21 @@ type regionResult struct {
 	H int `json:"h"`
 }
 
+// waitForRegion 等待框选子进程写出结果（待命模式进程不退出，靠文件约定）。
+// 文件内容 {} 表示取消。
+func waitForRegion(out string, timeout time.Duration) (regionResult, bool) {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if data, err := os.ReadFile(out); err == nil {
+			var r regionResult
+			_ = json.Unmarshal(data, &r)
+			return r, true
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return regionResult{}, false
+}
+
 func beginRegionSelect() {
 	if !overlayRunning.CompareAndSwap(false, true) {
 		return
@@ -351,18 +382,32 @@ func beginRegionSelect() {
 		defer overlayRunning.Store(false)
 		out := filepath.Join(os.TempDir(), fmt.Sprintf("pin-region-%d.json", time.Now().UnixNano()))
 		defer os.Remove(out)
-		cmd := exec.Command(selfBin(), "-mode=overlay", "-out="+out)
-		if err := cmd.Run(); err != nil {
-			debugf("覆盖层进程退出: %v", err)
-		}
-		data, err := os.ReadFile(out)
-		if err != nil {
-			setStatusMsg("idle", "已取消框选")
-			return
-		}
+		// 预热待命优先：stdin 触发隐藏覆盖层立即显示（毫秒级）；失败回退冷启动。
+		// 仅 Windows/macOS 启用（winit X11 对隐藏窗口 map 会 BadMatch，且
+		// Linux 原生 X11 覆盖层冷启动已够快，见 prewarmStandbys）。
 		var r regionResult
-		if err := json.Unmarshal(data, &r); err != nil || r.W < 4 || r.H < 4 {
-			setStatusMsg("idle", "选区过小，已取消")
+		got := false
+		wcWarm := getWarm(warmOverlay, 2*time.Second)
+		if runtime.GOOS == "linux" {
+			wcWarm = nil
+		}
+		if wcWarm != nil && wcWarm.trigger(map[string]string{"out": out}) {
+			debugf("框选：使用预热待命覆盖层")
+			// 待命进程不退出，靠结果文件约定结束（{} = 取消）。
+			r, got = waitForRegion(out, 10*time.Minute)
+		} else {
+			debugf("框选：冷启动覆盖层")
+			cmd := exec.Command(selfBin(), "-mode=overlay", "-out="+out)
+			if err := cmd.Run(); err != nil {
+				debugf("覆盖层进程退出: %v", err)
+			}
+			if data, err := os.ReadFile(out); err == nil {
+				_ = json.Unmarshal(data, &r)
+				got = true
+			}
+		}
+		if !got || r.W < 4 || r.H < 4 {
+			setStatusMsg("idle", "已取消框选")
 			return
 		}
 		shot, err := eng().capture.ScreenRect(r.X, r.Y, r.W, r.H)
@@ -375,31 +420,75 @@ func beginRegionSelect() {
 	}()
 }
 
-func runOverlay(outPath string) {
+// runOverlay 全屏框选覆盖层（GX 场景树版）。
+//
+// standby=false：一次性模式——窗口创建即显示，选完写结果退出。
+// standby=true ：预热待命模式——隐藏窗口创建后经 stdin 等 -standby 触发
+// （JSON {"out":"..."}），收到即显示进入框选；选完写结果、隐藏窗口、
+// 回stdout一行 done 回到待命复用；stdin EOF 退出。
+func runOverlay(outPath string, standby bool) {
+	bootStage("overlay-gx: begin")
 	sc, err := pin.NewCaptureService("").PrimaryScreen()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "覆盖层无显示器:", err)
 		os.Exit(1)
 	}
+	bootStage("overlay-gx: screen info")
 	handle := app.Use(rb.NewBackend())
-	_, err = handle.Render(func() any { return Overlay(scene.Props{}) }, app.WindowConfig{
+	a, err := handle.Render(func() any { return Overlay(scene.Props{}) }, app.WindowConfig{
 		Title: "Pin 框选", Width: sc.Bounds.Width, Height: sc.Bounds.Height,
 		X: sc.Bounds.X, Y: sc.Bounds.Y,
 		Decorated: app.NoDecorations(), Transparent: true, AlwaysOnTop: true,
+		Hidden: standby,
 	})
+	bootStage("overlay-gx: window rendered")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "覆盖层创建失败:", err)
 		os.Exit(1)
 	}
 	defer handle.Close()
+	win := handle.WindowOf(a).(*rb.Window)
 
 	var x0, y0, x1, y1 int
 	var dragging bool
+	var armed bool // 待命模式下仅会话期间响应全局输入
+	var sessionOut string
 	setOvScreenW(sc.Bounds.Width)
 	setOvScreenH(sc.Bounds.Height)
 
+	// finish 结束一次框选：写结果文件（cancel 时写 {}），一次性模式关窗退出、
+	// 待命模式隐藏窗口回 done 继续待命。
+	finish := func(cancel bool) {
+		if cancel {
+			if sessionOut != "" {
+				_ = os.WriteFile(sessionOut, []byte("{}"), 0o644)
+			}
+		} else {
+			x, y := minInt(x0, x1), minInt(y0, y1)
+			w, h := absInt(x1-x0), absInt(y1-y0)
+			if w >= 4 && h >= 4 {
+				b, _ := json.Marshal(regionResult{X: x, Y: y, W: w, H: h})
+				_ = os.WriteFile(sessionOut, b, 0o644)
+			} else if sessionOut != "" {
+				_ = os.WriteFile(sessionOut, []byte("{}"), 0o644)
+			}
+		}
+		dragging = false
+		armed = false
+		sessionOut = ""
+		if standby {
+			win.SetVisible(false)
+			fmt.Println("done")
+		} else {
+			_ = handle.Close()
+		}
+	}
+
 	inp := pin.NewInputService()
 	inp.SetHandler(func(ev pin.GlobalInputEvent) {
+		if !armed {
+			return
+		}
 		switch ev.Type {
 		case "mouse_down":
 			if ev.Button == 0 {
@@ -416,17 +505,11 @@ func runOverlay(outPath string) {
 			if dragging && ev.Button == 0 {
 				dragging = false
 				x1, y1 = ev.X, ev.Y
-				x, y := minInt(x0, x1), minInt(y0, y1)
-				w, h := absInt(x1-x0), absInt(y1-y0)
-				if w >= 4 && h >= 4 {
-					b, _ := json.Marshal(regionResult{X: x, Y: y, W: w, H: h})
-					_ = os.WriteFile(outPath, b, 0o644)
-				}
-				_ = handle.Close()
+				finish(false)
 			}
 		case "key_down":
 			if ev.Key == "Escape" {
-				_ = handle.Close()
+				finish(true)
 			}
 		}
 	})
@@ -441,6 +524,49 @@ func runOverlay(outPath string) {
 			time.Sleep(10 * time.Millisecond)
 		}
 	}()
+
+	if standby {
+		// 窗口真正创建（首次 pump 的 resumed）后向主进程报 ready，
+		// 之后主进程才触发会话（SetVisible 需要窗口句柄就绪）。
+		go func() {
+			for i := 0; i < 200; i++ {
+				time.Sleep(25 * time.Millisecond)
+				if _, _, _, _, berr := platform.WindowCtl.GetBounds(); berr == nil {
+					fmt.Println("ready")
+					return
+				}
+			}
+			fmt.Fprintln(os.Stderr, "overlay standby 窗口创建超时")
+			os.Exit(1)
+		}()
+		// stdin 触发循环放后台 goroutine（主 goroutine 跑事件循环，
+		// 窗口在首次 pump 的 resumed 创建）；EOF（主进程退出）→ 关窗跟随退出。
+		go func() {
+			scLines := bufio.NewScanner(os.Stdin)
+			for scLines.Scan() {
+				var trg struct {
+					Out string `json:"out"`
+				}
+				if json.Unmarshal(scLines.Bytes(), &trg) != nil || trg.Out == "" {
+					continue
+				}
+				sessionOut = trg.Out
+				armed = true
+				x0, y0, x1, y1 = 0, 0, 0, 0
+				setOvX(0)
+				setOvY(0)
+				setOvW(0)
+				setOvH(0)
+				bootStage("overlay-gx: session shown")
+				win.SetVisible(true)
+			}
+			_ = handle.Close()
+		}()
+	} else {
+		// 一次性模式：创建即框选，选完退出。
+		armed = true
+		sessionOut = outPath
+	}
 	_ = handle.Run()
 }
 
@@ -473,12 +599,42 @@ func loadImageRGBA(path string) (*image.RGBA, error) {
 	return pin.ToRGBA(img), nil
 }
 
+// editorTrigger 预热标注编辑器的会话触发参数（stdin JSON 下发）。
+type editorTrigger struct {
+	Image   string `json:"image"`
+	Tool    string `json:"tool"`
+	Color   string `json:"color"`
+	Stroke  int    `json:"stroke"`
+	Fmt     int    `json:"fmt"`
+	Mosaic  int    `json:"mosaic"`
+	Blur    int    `json:"blur"`
+	OCRLang string `json:"ocrlang"`
+	EX      int    `json:"ex"`
+	EY      int    `json:"ey"`
+}
+
 func openEditorProcess(shot *pin.Shot, px, py int) {
 	p, err := saveShotPNG(shot)
 	if err != nil {
 		setStatusMsg("error", "保存截图失败: %v", err)
 		return
 	}
+	// 预热待命编辑器优先：隐藏窗口已就绪，触发即显示（毫秒级）。
+	// 仅 Windows/macOS 启用（winit X11 隐藏窗 map 有 BadMatch 缺陷，Linux 冷启动已快）。
+	trg := editorTrigger{
+		Image: p, Tool: tool(), Color: color(), Stroke: stroke(), Fmt: colorFmt(),
+		Mosaic: mosaic(), Blur: blur(), OCRLang: ocrLang(), EX: px, EY: py,
+	}
+	wcWarm := getWarm(warmEditor, 2*time.Second)
+	if runtime.GOOS == "linux" {
+		wcWarm = nil
+	}
+	if wcWarm != nil && wcWarm.trigger(trg) {
+		debugf("编辑器：使用预热待命进程")
+		setStatusMsg("ok", "标注窗口已打开：拖拽绘制，Ctrl+Z 撤销，Esc 关闭")
+		return
+	}
+	debugf("编辑器：冷启动")
 	cmd := exec.Command(selfBin(), "-mode=editor", "-image="+p,
 		"-tool="+tool(), "-ocrlang="+ocrLang(),
 		"-color="+color(), "-stroke="+fmt.Sprint(stroke()),
@@ -503,11 +659,13 @@ func startDetached(cmd *exec.Cmd) {
 }
 
 func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaicSize, blurRadius, ex, ey int) {
+	bootStage("editor: begin")
 	img, err := loadImageRGBA(imagePath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "读取图像失败:", err)
 		os.Exit(1)
 	}
+	bootStage("editor: image loaded")
 	iw, ih := img.Bounds().Dx(), img.Bounds().Dy()
 	sc, err := pin.NewCaptureService("").PrimaryScreen()
 	limitW, limitH := 1100, 720
@@ -534,6 +692,7 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 		initImg = displayResize(img, geom.ImgW, geom.ImgH)
 	}
 	uri, _ := rgbaToDataURI(initImg)
+	bootStage("editor: init dataURI encoded")
 	setEditorURI(uri)
 	setEditorW(w)
 	setEditorH(h)
@@ -559,10 +718,12 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 	}
 
 	handle := app.Use(rb.NewBackend())
+	bootStage("editor: backend created")
 	a, err := handle.Render(func() any { return EditorCanvas(scene.Props{}) }, app.WindowConfig{
 		Title: fmt.Sprintf("Pin 标注 · %d×%d（拖拽绘制 / Ctrl+Z 撤销 / Ctrl+S 保存 / Esc 关闭）", iw, ih),
 		Width: geom.WinW, Height: geom.WinH, X: posX, Y: posY,
 	})
+	bootStage("editor: window rendered")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "标注窗口创建失败:", err)
 		os.Exit(1)
@@ -771,6 +932,352 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 	_ = handle.Run()
 }
 
+// ---- 预热待命标注编辑器（standby 复用进程）----
+
+// runEditorStandby 预热待命编辑器子进程：隐藏窗口创建后 stdout 报 ready，
+// stdin 收 editorTrigger JSON 即加载图片、重设窗口几何并显示（毫秒级上屏）；
+// Esc/关闭按钮隐藏窗口回待命（stdout done），进程复用；stdin EOF 退出。
+func runEditorStandby() {
+	bootStage("editor-standby: begin")
+	handle := app.Use(rb.NewBackend())
+	a, err := handle.Render(func() any { return EditorCanvas(scene.Props{}) }, app.WindowConfig{
+		Title: "Pin 标注", Width: 800, Height: 600, Hidden: true,
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "标注待命窗口创建失败:", err)
+		os.Exit(1)
+	}
+	defer handle.Close()
+	win := handle.WindowOf(a).(*rb.Window)
+
+	// 会话状态：stdin goroutine 写（apply）、pump 线程读写（dispatcher），
+	// 跨线程访问一律走 mu 短临界区拷贝。
+	var (
+		mu      sync.Mutex
+		ed      *pin.Editor
+		edGeomV editorGeom
+		iw, ih  int
+		imgPath string
+	)
+	// 绘制状态仅 pump 线程触碰；apply 在窗口隐藏时重置（无并发事件）。
+	var drawing bool
+	var sx0, sy0 int
+	var pts [][2]float64
+	var lastPX, lastPY int
+
+	hideSession := func() {
+		win.SetVisible(false)
+		fmt.Println("done")
+	}
+
+	// displaySrc 编辑帧 → 显示用 data URI（预缩放到显示尺寸，1:1 上屏）。
+	displaySrc := func(img *image.RGBA) (string, bool) {
+		if img == nil {
+			return "", false
+		}
+		mu.Lock()
+		dw, dh := edGeomV.ImgW, edGeomV.ImgH
+		mu.Unlock()
+		if dw > 0 && dh > 0 && (dw != img.Bounds().Dx() || dh != img.Bounds().Dy()) {
+			img = displayResize(img, dw, dh)
+		}
+		u, err := rgbaToDataURI(img)
+		return u, err == nil
+	}
+
+	// apply 执行一次会话：加载图片、算几何、置 sig、重设窗口并显示。
+	apply := func(t editorTrigger) {
+		img, err := loadImageRGBA(t.Image)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "读取图像失败:", err)
+			hideSession()
+			return
+		}
+		iw2, ih2 := img.Bounds().Dx(), img.Bounds().Dy()
+		sc, serr := pin.NewCaptureService("").PrimaryScreen()
+		limitW, limitH := 1100, 720
+		if serr == nil {
+			limitW, limitH = sc.Bounds.Width*85/100, sc.Bounds.Height*85/100
+		}
+		scale := 1.0
+		if float64(iw2) > float64(limitW) {
+			scale = float64(limitW) / float64(iw2)
+		}
+		if float64(ih2)*scale > float64(limitH) {
+			scale = float64(limitH) / float64(ih2)
+		}
+		w := maxInt(160, int(float64(iw2)*scale))
+		h := maxInt(120, int(float64(ih2)*scale))
+		g := editorLayout(iw2, ih2, w, h)
+		initImg := img
+		if g.ImgW > 0 && g.ImgH > 0 && (g.ImgW != iw2 || g.ImgH != ih2) {
+			initImg = displayResize(img, g.ImgW, g.ImgH)
+		}
+		uri, _ := rgbaToDataURI(initImg)
+
+		setEditorURI(uri)
+		setEditorW(w)
+		setEditorH(h)
+		setTool(t.Tool)
+		if t.Color != "" {
+			setColor(t.Color)
+		}
+		if t.Stroke > 0 {
+			setStroke(t.Stroke)
+		}
+		setColorFmt(t.Fmt)
+		if t.Mosaic > 0 {
+			setMosaic(t.Mosaic)
+		}
+		if t.Blur > 0 {
+			setBlur(t.Blur)
+		}
+		if t.OCRLang != "" {
+			setOcrLang(t.OCRLang)
+		}
+		publishEditorBar(g)
+
+		posX, posY := 0, 0
+		if t.EX >= 0 && t.EY >= 0 {
+			posX, posY = t.EX-g.ImgX, t.EY-g.ImgY
+		} else if serr == nil {
+			posX = sc.Bounds.X + maxInt(0, (sc.Bounds.Width-g.WinW)/2)
+			posY = sc.Bounds.Y + maxInt(0, (sc.Bounds.Height-g.WinH)/2)
+		}
+
+		newEd := pin.NewEditor(img)
+		mu.Lock()
+		ed, edGeomV, iw, ih, imgPath = newEd, g, iw2, ih2, t.Image
+		drawing, sx0, sy0, lastPX, lastPY = false, 0, 0, 0, 0
+		pts = nil
+		mu.Unlock()
+
+		editorRef.ed = newEd
+		editorRef.geom = g
+		editorRef.refresh = func() {
+			mu.Lock()
+			e2 := ed
+			mu.Unlock()
+			if e2 == nil {
+				return
+			}
+			if result := e2.Result(); result != nil {
+				if u, ok := displaySrc(result); ok {
+					setEditorURI(u)
+					_ = a.DrawNow()
+				}
+			}
+		}
+		editorRef.save = func() {
+			mu.Lock()
+			e2, p2 := ed, imgPath
+			mu.Unlock()
+			if e2 == nil {
+				return
+			}
+			if result := e2.Result(); result != nil {
+				if pngData, err := rb.EncodeCapturePNG(result); err == nil {
+					_ = os.WriteFile(p2, pngData, 0o644)
+				}
+			}
+		}
+		editorRef.close = hideSession
+		editorImagePath = t.Image // 工具条「保存/复制路径」动作使用
+
+		bootStage("editor-standby: session shown")
+		// 先显示再改几何：隐藏窗口上 resize 在 X11 会触发异步 XError（winit
+		// flush 时 panic）；显示后 resize 是常规窗口路径。几何统一路由到
+		// 事件泵线程（winit X11 禁止外部线程调窗口操作）。
+		win.SetVisible(true)
+		win.Post(func() {
+			_ = platform.WindowCtl.SetSize(g.WinW, g.WinH)
+			_ = platform.WindowCtl.SetPosition(posX, posY)
+		})
+		_ = a.DrawNow()
+	}
+	refresh := func() {
+		mu.Lock()
+		e2 := ed
+		mu.Unlock()
+		if e2 == nil {
+			return
+		}
+		if result := e2.Result(); result != nil {
+			if u, ok := displaySrc(result); ok {
+				setEditorURI(u)
+				_ = a.DrawNow()
+			}
+		}
+	}
+
+	inputHit := rb.NewHitTranslator()
+	win.SetDispatcher(func(ev rb.InputEvent) {
+		mu.Lock()
+		e2, g2, iw2, ih2, path2 := ed, edGeomV, iw, ih, imgPath
+		mu.Unlock()
+		// 尚未有会话（待命中）：忽略所有输入。
+		if e2 == nil {
+			return
+		}
+		root := a.Instance().Root()
+		// 组件层优先：悬浮工具条/弹出面板的按钮点击交给 GX 处理。
+		if hit, ok := inputHit.ToInputHit(ev); ok {
+			consumed := widgets.ApplyInputHit(root, hit)
+			if consumed {
+				return
+			}
+		}
+		if ev.Kind == "click" {
+			if n := findNode(root, ev.NodeID); n != nil {
+				widgets.Focus(n)
+				n.DispatchBubble("onClick", scene.EventContext{
+					Raw: "rust-pointer",
+					Synthetic: &scene.SyntheticEvent{
+						Type: scene.EvClick, NativeName: "onClick",
+						Target: n, CurrentTarget: n,
+						X: float64(ev.X), Y: float64(ev.Y),
+					},
+				})
+			}
+			return
+		}
+		if ev.Kind == "pointer_down" && hitEditorBar(int(ev.X), int(ev.Y)) {
+			return
+		}
+		x := int((ev.X - float32(g2.ImgX)) * float32(iw2) / float32(maxInt(1, g2.ImgW)))
+		y := int((ev.Y - float32(g2.ImgY)) * float32(ih2) / float32(maxInt(1, g2.ImgH)))
+		if x < 0 {
+			x = 0
+		}
+		if y < 0 {
+			y = 0
+		}
+		switch ev.Kind {
+		case "pointer_down":
+			drawing, sx0, sy0 = true, x, y
+			lastPX, lastPY = x, y
+			pts = [][2]float64{{float64(x), float64(y)}}
+		case "pointer_move":
+			if drawing {
+				pts = append(pts, [2]float64{float64(x), float64(y)})
+				if absInt(x-lastPX)+absInt(y-lastPY) >= 3 {
+					lastPX, lastPY = x, y
+					switch {
+					case tool() == "mosaic" || tool() == "blur" || tool() == "spotlight":
+						r := image.Rect(minInt(sx0, x), minInt(sy0, y), maxInt(sx0, x)+1, maxInt(sy0, y)+1)
+						if r.Dx() < 4 || r.Dy() < 4 {
+							break
+						}
+						var kind int
+						var param float32
+						switch tool() {
+						case "mosaic":
+							kind, param = rb.FilterMosaic, float32(mosaic())
+						case "blur":
+							kind, param = rb.FilterBlur, float32(blur())
+						default:
+							kind, param = rb.FilterSpotlight, 0.7
+						}
+						if img := e2.PreviewFilter(r, kind, param); img != nil {
+							if u, ok := displaySrc(img); ok {
+								setEditorURI(u)
+								_ = a.DrawNow()
+							}
+						}
+					default:
+						sw := float64(stroke())
+						var sp *pin.Shape
+						switch tool() {
+						case "rect":
+							v := pin.RectShape(float64(minInt(sx0, x)), float64(minInt(sy0, y)),
+								float64(absInt(x-sx0)), float64(absInt(y-sy0)), sw, color(), false)
+							sp = &v
+						case "ellipse":
+							v := pin.EllipseShape(float64(minInt(sx0, x)), float64(minInt(sy0, y)),
+								float64(absInt(x-sx0)), float64(absInt(y-sy0)), sw, color(), false)
+							sp = &v
+						case "line", "arrow":
+							v := pin.LineShape(float64(sx0), float64(sy0), float64(x), float64(y), sw, color(), tool() == "arrow")
+							sp = &v
+						case "brush":
+							if len(pts) >= 2 {
+								v := pin.BrushShape(pts, sw, color())
+								sp = &v
+							}
+						default:
+							// 取色/划选 OCR 等无实时预览。
+						}
+						if sp != nil {
+							if u, ok := displaySrc(e2.PreviewShape(*sp)); ok {
+								setEditorURI(u)
+								_ = a.DrawNow()
+							}
+						}
+					}
+				}
+			}
+		case "pointer_up":
+			if !drawing {
+				return
+			}
+			drawing = false
+			commitStroke(e2, tool(), color(), float64(stroke()), colorFmt(), mosaic(), blur(),
+				sx0, sy0, x, y, pts)
+			refresh()
+			// 会话内即时落盘（与一次性模式一致，贴图/保存读该文件）。
+			if result := e2.Result(); result != nil {
+				if pngData, err := rb.EncodeCapturePNG(result); err == nil {
+					_ = os.WriteFile(path2, pngData, 0o644)
+				}
+			}
+		case "key":
+			if ev.Mods == "ctrl" && ev.Text == "z" {
+				if e2.Undo() {
+					refresh()
+				}
+			} else if ev.Mods == "ctrl" && ev.Text == "s" {
+				if result := e2.Result(); result != nil {
+					if pngData, err := rb.EncodeCapturePNG(result); err == nil {
+						_ = os.WriteFile(path2, pngData, 0o644)
+					}
+				}
+				_ = platform.Clipboard.SetText(path2)
+			} else if ev.Text == "Escape" {
+				hideSession()
+			}
+		}
+	})
+
+	// ready 探测：窗口真正创建（首次 pump resumed）后向主进程报就绪。
+	go func() {
+		for i := 0; i < 200; i++ {
+			time.Sleep(25 * time.Millisecond)
+			if _, _, _, _, berr := platform.WindowCtl.GetBounds(); berr == nil {
+				fmt.Println("ready")
+				return
+			}
+		}
+		fmt.Fprintln(os.Stderr, "editor standby 窗口创建超时")
+		os.Exit(1)
+	}()
+
+	// stdin 触发循环放后台 goroutine（主 goroutine 跑事件循环）；
+	// EOF（主进程退出）→ 关窗跟随退出。
+	go func() {
+		scLines := bufio.NewScanner(os.Stdin)
+		for scLines.Scan() {
+			var t editorTrigger
+			if json.Unmarshal(scLines.Bytes(), &t) != nil || t.Image == "" {
+				continue
+			}
+			apply(t)
+		}
+		_ = handle.Close()
+	}()
+	_ = handle.Run()
+}
+
+// ocrSelectAndCopy 划选 OCR：识别选区文字并复制。
 func ocrSelectAndCopy(img *image.RGBA, r image.Rectangle) {
 	res, err := pin.RecognizeText(img, ocrLang())
 	if err != nil {
@@ -893,17 +1400,20 @@ func pinShot(shot *pin.Shot) {
 }
 
 func runPinWindow(imagePath, id string, x, y, w, h int) {
+	bootStage("pin-win: begin")
 	uri, err := dataURIFromFile(imagePath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "贴图读取失败:", err)
 		os.Exit(1)
 	}
+	bootStage("pin-win: image dataURI ready")
 	handle := app.Use(rb.NewBackend())
 	a, err := handle.Render(func() any { return PinCanvas(scene.Props{"uri": uri}) }, app.WindowConfig{
 		Title: "Pin 贴图", Width: w, Height: h, X: x, Y: y,
 		Decorated: app.NoDecorations(), Transparent: true, AlwaysOnTop: true,
 		Opacity: 0.96,
 	})
+	bootStage("pin-win: window rendered")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "贴图窗口创建失败:", err)
 		os.Exit(1)
