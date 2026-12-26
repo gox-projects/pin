@@ -8,8 +8,8 @@ import (
 
 pub func Stage(props scene.Props) *scene.Instance {
     return <div bg={cStage} border={cLine} border-width="1" border-radius={radPanel} corner-style={cornerStyle} width="100%" height="100%" flex-direction="column" padding="12" gap="10">
-        <div flex-direction="row" align-items="center" justify-content="space-between" width="100%">
-            <div flex-direction="row" align-items="center" gap="8">
+        <div flex-direction="row" align-Items="center" justify-content="space-between" width="100%">
+            <div flex-direction="row" align-Items="center" gap="8">
                 <span bg={cAccent} width="7" height="7" border-radius="999"/>
                 <span color={cText} font-size="12" weight="bold">画布</span>
                 <span color={cText3} font-size="11">{shotInfo}</span>
@@ -17,11 +17,11 @@ pub func Stage(props scene.Props) *scene.Instance {
             <span color={cText2} font-size="10">{fmt.sprint("工具: ", tool, " · 颜色: ", color)}</span>
         </div>
 
-        <div width="100%" height="100%" bg="#00000040" border-radius={radCard} corner-style={cornerStyle} flex-direction="column" align-items="center" justify-content="center" overflow="auto">
+        <div width="100%" height="100%" bg="#00000040" border-radius={radCard} corner-style={cornerStyle} flex-direction="column" align-Items="center" justify-content="center" overflow="auto">
             if shotURI != "" {
                 <img src={shotURI} width="100%" height="100%" border-radius={radSmall} corner-style={cornerStyle}/>
             } else {
-                <div flex-direction="column" align-items="center" gap="8" padding="24">
+                <div flex-direction="column" align-Items="center" gap="8" padding="24">
                     <span bg={cAccent} color="#ffffff" font-size="26" weight="bold" width="48" height="48" border-radius="14" corner-style={cornerStyle} text-align="center">P</span>
                     <span color={cText} font-size="16" weight="bold">Pin · 屏幕捕捉与标注</span>
                     <span color={cText2} font-size="12">F1 框选截图 · F2 窗口截图 · F3 全屏截图 · F4 取色 · F5 录屏</span>
@@ -30,8 +30,8 @@ pub func Stage(props scene.Props) *scene.Instance {
             }
         </div>
 
-        <div flex-direction="row" align-items="center" justify-content="space-between" width="100%" bg={cPanel} border-radius={radSmall} corner-style={cornerStyle} padding="8 12">
-            <div flex-direction="row" align-items="center" gap="8">
+        <div flex-direction="row" align-Items="center" justify-content="space-between" width="100%" bg={cPanel} border-radius={radSmall} corner-style={cornerStyle} padding="8 12">
+            <div flex-direction="row" align-Items="center" gap="8">
                 <span color={cText3} font-size="10">取色</span>
                 <span bg={pickedColor} width="16" height="16" border-radius="4" corner-style={cornerStyle} border={cLine} border-width="1"/>
                 <span color={cText} font-size="11" weight="bold">{pickedColor}</span>

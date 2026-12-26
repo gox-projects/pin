@@ -16,14 +16,14 @@ import (
 	rb "github.com/gox-projects/gox-backend/rust/go"
 )
 
-type OCRWord = rb.OCRWord
-type OCRLine = rb.OCRLine
-type OCRResult = rb.OCRResult
+pub type OCRWord = rb.OCRWord
+pub type OCRLine = rb.OCRLine
+pub type OCRResult = rb.OCRResult
 
 const (
-	OCRLangMixed = "mixed" // 中英混合（默认）
-	OCRLangZH    = "zh"    // 中文为主
-	OCRLangEN    = "en"    // 英文为主
+	pub OCRLangMixed = "mixed" // 中英混合（默认）
+	pub OCRLangZH    = "zh"    // 中文为主
+	pub OCRLangEN    = "en"    // 英文为主
 )
 
 // ocrBackendLang 把应用层的语言选项映射到各平台后端语言标签。
@@ -49,7 +49,7 @@ func ocrBackendLang(lang string) string {
 }
 
 // RecognizeText 识别图中文字，返回带行/词级 bbox 与置信度的结果。
-func RecognizeText(img image.Image, lang string) (OCRResult, error) {
+pub func RecognizeText(img image.Image, lang string) (OCRResult, error) {
 	if img == nil || img.Bounds().Empty() {
 		return OCRResult{}, fmt.Errorf("没有可识别的图像")
 	}
@@ -62,7 +62,7 @@ func RecognizeText(img image.Image, lang string) (OCRResult, error) {
 
 // RecognizeEditor 识别编辑器当前图，命中同版本缓存时直接复用，避免重复启动 tesseract。
 // 缓存键 = 编辑器指针 + 图像修订号 + 语言，编辑/撤销/重做后自动失效。
-func RecognizeEditor(ed *Editor, lang string) (OCRResult, error) {
+pub func RecognizeEditor(ed *Editor, lang string) (OCRResult, error) {
 	if ed == nil {
 		return OCRResult{}, fmt.Errorf("请先截图再识别")
 	}
@@ -85,7 +85,7 @@ func RecognizeEditor(ed *Editor, lang string) (OCRResult, error) {
 }
 
 // CachedOCR 查询当前编辑器+语言是否已有识别结果；未命中返回 false。
-func CachedOCR(ed *Editor, lang string) (OCRResult, bool) {
+pub func CachedOCR(ed *Editor, lang string) (OCRResult, bool) {
 	if ed == nil {
 		return OCRResult{}, false
 	}
@@ -111,7 +111,7 @@ func rectIntersects(a, b rb.CaptureRect) bool {
 }
 
 // HitWord 返回包含 (x,y) 的词（优先置信度更高的结果）。
-func HitWord(res OCRResult, x, y int) (OCRWord, bool) {
+pub func HitWord(res OCRResult, x, y int) (OCRWord, bool) {
 	var best OCRWord
 	found := false
 	for _, w := range res.Words {
@@ -123,7 +123,7 @@ func HitWord(res OCRResult, x, y int) (OCRWord, bool) {
 }
 
 // HitLine 返回包含 (x,y) 的行。
-func HitLine(res OCRResult, x, y int) (OCRLine, bool) {
+pub func HitLine(res OCRResult, x, y int) (OCRLine, bool) {
 	for _, l := range res.Lines {
 		if pointInRect(x, y, l.Box) {
 			return l, true
@@ -156,7 +156,7 @@ func joinOCRWords(words []OCRWord) string {
 }
 
 type ocrLineGroup struct {
-	centerY float64
+	pub CenterY float64
 	words   []OCRWord
 }
 
@@ -174,12 +174,12 @@ func groupWordsByLine(words []OCRWord) []ocrLineGroup {
 	groups := []*ocrLineGroup{}
 	for _, w := range sorted {
 		cy := float64(w.Box.Y + w.Box.Height/2)
-		if len(groups) > 0 && absFloat(cy-groups[len(groups)-1].centerY) <= 14 {
+		if len(groups) > 0 && absFloat(cy-groups[len(groups)-1].CenterY) <= 14 {
 			g := groups[len(groups)-1]
 			g.words = append(g.words, w)
-			g.centerY = (g.centerY*float64(len(g.words)-1) + cy) / float64(len(g.words))
+			g.CenterY = (g.CenterY*float64(len(g.words)-1) + cy) / float64(len(g.words))
 		} else {
-			groups = append(groups, &ocrLineGroup{centerY: cy, words: []OCRWord{w}})
+			groups = append(groups, &ocrLineGroup{CenterY: cy, words: []OCRWord{w}})
 		}
 	}
 	out := make([]ocrLineGroup, 0, len(groups))
@@ -199,7 +199,7 @@ func absFloat(v float64) float64 {
 
 // TextInRect 提取与矩形相交的所有文字，按行自上而下、行内自左向右拼接。
 // 供「划选复制」使用：只需框住文字的一部分即可得到对应文本。
-func TextInRect(res OCRResult, r image.Rectangle) string {
+pub func TextInRect(res OCRResult, r image.Rectangle) string {
 	sel := rb.CaptureRect{X: r.Min.X, Y: r.Min.Y, Width: r.Dx(), Height: r.Dy()}
 	words := make([]OCRWord, 0, len(res.Words))
 	for _, w := range res.Words {
@@ -218,7 +218,7 @@ func TextInRect(res OCRResult, r image.Rectangle) string {
 }
 
 // MaskRects 定位命中任意关键词的区域，外扩 pad 后合并重叠/紧邻框，供自动打码使用。
-func MaskRects(res OCRResult, keywords []string, pad int) []image.Rectangle {
+pub func MaskRects(res OCRResult, keywords []string, pad int) []image.Rectangle {
 	terms := make([]string, 0, len(keywords))
 	for _, k := range keywords {
 		k = strings.TrimSpace(k)
@@ -320,7 +320,7 @@ var ocrMaskPresets = map[string]*regexp.Regexp{
 }
 
 // MaskRectsByPreset 按预设（手机号/身份证/银行卡/邮箱）定位打码区域。
-func MaskRectsByPreset(res OCRResult, preset string, pad int) []image.Rectangle {
+pub func MaskRectsByPreset(res OCRResult, preset string, pad int) []image.Rectangle {
 	re := ocrMaskPresets[preset]
 	if re == nil {
 		return nil

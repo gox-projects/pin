@@ -23,26 +23,26 @@ package main
 #include <unistd.h>
 
 // 全屏重绘：快照背景 + 半透明压暗（alpha≈50%）。
-static void pin_repaint_dim(Display *d, Window win, GC gc, XImage *img,
+static void pin_repaint_dim(Display *d, Window Win, GC gc, XImage *img,
                             Picture pic, int sw, int sh) {
-    XPutImage(d, win, gc, img, 0, 0, 0, 0, sw, sh);
+    XPutImage(d, Win, gc, img, 0, 0, 0, 0, sw, sh);
     XRenderColor dim = {0, 0, 0, 0x8000};
     XRenderFillRectangle(d, PictOpOver, pic, &dim, 0, 0, sw, sh);
     XFlush(d);
 }
 
 // 选区高亮重绘：亮区恢复原亮度 + 红边框 + 尺寸标签。
-static void pin_repaint_region(Display *d, Window win, GC gc, GC gcx,
+static void pin_repaint_region(Display *d, Window Win, GC gc, GC gcx,
                                XImage *img, Picture pic,
                                int sw, int sh, int x0, int y0, int x1, int y1) {
     int rx = x0 < x1 ? x0 : x1, ry = y0 < y1 ? y0 : y1;
     int rw = abs(x1 - x0), rh = abs(y1 - y0);
-    pin_repaint_dim(d, win, gc, img, pic, sw, sh);
+    pin_repaint_dim(d, Win, gc, img, pic, sw, sh);
     if (rw > 1 && rh > 1)
-        XPutImage(d, win, gc, img, rx, ry, rx, ry, rw, rh);
+        XPutImage(d, Win, gc, img, rx, ry, rx, ry, rw, rh);
     XSetForeground(d, gcx, 0xFF3B30UL);
     XSetLineAttributes(d, gcx, 2, LineSolid, CapButt, JoinMiter);
-    XDrawRectangle(d, win, gcx, rx, ry, rw, rh);
+    XDrawRectangle(d, Win, gcx, rx, ry, rw, rh);
     // 尺寸标签：黑底白字，跟随右下角，越界时收到屏幕内。
     char label[32];
     snprintf(label, sizeof label, "%dx%d", rw, rh);
@@ -51,9 +51,9 @@ static void pin_repaint_region(Display *d, Window win, GC gc, GC gcx,
     int ly = ry + rh + 6;      if (ly + 18 > sh) ly = ry - 22;
     if (ly < 4) ly = 4;
     XSetForeground(d, gcx, 0x1C1C1EUL);
-    XFillRectangle(d, win, gcx, lx, ly, tw, 18);
+    XFillRectangle(d, Win, gcx, lx, ly, tw, 18);
     XSetForeground(d, gcx, 0xFFFFFFUL);
-    XDrawString(d, win, gcx, lx + 5, ly + 13, label, strlen(label));
+    XDrawString(d, Win, gcx, lx + 5, ly + 13, label, strlen(label));
     XFlush(d);
 }
 
@@ -108,30 +108,30 @@ static int pin_x11_select(int *rx, int *ry, int *rw, int *rh) {
     wa.background_pixmap = None;
     wa.event_mask = ButtonPressMask | ButtonReleaseMask | PointerMotionMask
                   | KeyPressMask | ExposureMask;
-    Window win = XCreateWindow(d, root, 0, 0, sw, sh, 0, CopyFromParent,
+    Window Win = XCreateWindow(d, root, 0, 0, sw, sh, 0, CopyFromParent,
         InputOutput, CopyFromParent,
         CWOverrideRedirect | CWBackPixel | CWEventMask, &wa);
-    if (!win) { XDestroyImage(img); XCloseDisplay(d); return -1; }
+    if (!Win) { XDestroyImage(img); XCloseDisplay(d); return -1; }
 
-    GC gc = XCreateGC(d, win, 0, NULL);   // 快照/文本
-    GC gcx = XCreateGC(d, win, 0, NULL);  // 边框/标签
+    GC gc = XCreateGC(d, Win, 0, NULL);   // 快照/文本
+    GC gcx = XCreateGC(d, Win, 0, NULL);  // 边框/标签
     XRenderPictFormat *fmt =
         XRenderFindVisualFormat(d, DefaultVisual(d, screen));
-    Picture pic = XRenderCreatePicture(d, win, fmt, 0, NULL);
+    Picture pic = XRenderCreatePicture(d, Win, fmt, 0, NULL);
 
-    XMapRaised(d, win);
+    XMapRaised(d, Win);
     XFlush(d);
     Cursor cur = XCreateFontCursor(d, XC_crosshair);
-    XDefineCursor(d, win, cur);
-    if (XGrabPointer(d, win, True, ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
+    XDefineCursor(d, Win, cur);
+    if (XGrabPointer(d, Win, True, ButtonPressMask | ButtonReleaseMask | PointerMotionMask,
         GrabModeAsync, GrabModeAsync, root, cur, CurrentTime) != GrabSuccess) {
         XFreeCursor(d, cur); XFreeGC(d, gc); XFreeGC(d, gcx);
         XRenderFreePicture(d, pic); XDestroyImage(img);
-        XDestroyWindow(d, win); XCloseDisplay(d);
+        XDestroyWindow(d, Win); XCloseDisplay(d);
         return -1;
     }
-    XGrabKeyboard(d, win, True, GrabModeAsync, GrabModeAsync, CurrentTime);
-    pin_repaint_dim(d, win, gc, img, pic, sw, sh);
+    XGrabKeyboard(d, Win, True, GrabModeAsync, GrabModeAsync, CurrentTime);
+    pin_repaint_dim(d, Win, gc, img, pic, sw, sh);
 
     int x0 = 0, y0 = 0, x1 = 0, y1 = 0, dragging = 0;
     int result = 0;
@@ -140,15 +140,15 @@ static int pin_x11_select(int *rx, int *ry, int *rw, int *rh) {
         XNextEvent(d, &ev);
         if (ev.type == Expose && ev.xexpose.count == 0) {
             if (dragging)
-                pin_repaint_region(d, win, gc, gcx, img, pic, sw, sh, x0, y0, x1, y1);
+                pin_repaint_region(d, Win, gc, gcx, img, pic, sw, sh, x0, y0, x1, y1);
             else
-                pin_repaint_dim(d, win, gc, img, pic, sw, sh);
+                pin_repaint_dim(d, Win, gc, img, pic, sw, sh);
         } else if (ev.type == ButtonPress && ev.xbutton.button == Button1) {
             dragging = 1;
             x0 = x1 = ev.xbutton.x; y0 = y1 = ev.xbutton.y;
         } else if (ev.type == MotionNotify && dragging) {
             x1 = ev.xmotion.x; y1 = ev.xmotion.y;
-            pin_repaint_region(d, win, gc, gcx, img, pic, sw, sh, x0, y0, x1, y1);
+            pin_repaint_region(d, Win, gc, gcx, img, pic, sw, sh, x0, y0, x1, y1);
         } else if (ev.type == ButtonRelease && ev.xbutton.button == Button1 && dragging) {
             dragging = 0;
             x1 = ev.xbutton.x; y1 = ev.xbutton.y;
@@ -156,7 +156,7 @@ static int pin_x11_select(int *rx, int *ry, int *rw, int *rh) {
             if (fw >= 4 && fh >= 4) {
                 // 松手后保留最终状态 ~60ms，让用户看到落框效果；
                 // 更长会直接拖慢「松手→编辑器弹出」的体感延迟。
-                pin_repaint_region(d, win, gc, gcx, img, pic, sw, sh, x0, y0, x1, y1);
+                pin_repaint_region(d, Win, gc, gcx, img, pic, sw, sh, x0, y0, x1, y1);
                 usleep(60000);
                 *rx = x0 < x1 ? x0 : x1;
                 *ry = y0 < y1 ? y0 : y1;
@@ -178,7 +178,7 @@ static int pin_x11_select(int *rx, int *ry, int *rw, int *rh) {
     XFreeGC(d, gc); XFreeGC(d, gcx);
     XRenderFreePicture(d, pic);
     XDestroyImage(img);
-    XDestroyWindow(d, win);
+    XDestroyWindow(d, Win);
     XCloseDisplay(d);
     return result;
 }

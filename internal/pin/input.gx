@@ -12,28 +12,28 @@ import (
 )
 
 // GlobalInputEvent 为全局鼠标/键盘事件。
-type GlobalInputEvent = rb.GlobalInputEvent
+pub type GlobalInputEvent = rb.GlobalInputEvent
 
 // InputService 封装全局输入钩子、全局热键与系统托盘。
-type InputService struct {
-	mu      sync.Mutex
-	handler func(GlobalInputEvent)
-	started bool
-	hotkeys []string
+pub type InputService struct {
+	pub Mu      sync.Mutex
+	pub Handler func(GlobalInputEvent)
+	pub Started bool
+	pub Hotkeys []string
 }
 
 // NewInputService 创建输入服务。
-func NewInputService() *InputService { return &InputService{} }
+pub func NewInputService() *InputService { return &InputService{} }
 
 // SetHandler 注册全局输入回调。
-func (s *InputService) SetHandler(fn func(GlobalInputEvent)) {
-	s.mu.Lock()
-	s.handler = fn
-	s.mu.Unlock()
+pub func (s *InputService) SetHandler(fn func(GlobalInputEvent)) {
+	s.Mu.Lock()
+	s.Handler = fn
+	s.Mu.Unlock()
 	rb.SetGlobalInputHandler(func(ev GlobalInputEvent) {
-		s.mu.Lock()
-		fn := s.handler
-		s.mu.Unlock()
+		s.Mu.Lock()
+		fn := s.Handler
+		s.Mu.Unlock()
 		if fn != nil {
 			fn(ev)
 		}
@@ -41,57 +41,57 @@ func (s *InputService) SetHandler(fn func(GlobalInputEvent)) {
 }
 
 // Start 启动全局输入捕获。
-func (s *InputService) Start() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.started {
+pub func (s *InputService) Start() error {
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	if s.Started {
 		return nil
 	}
 	if err := rb.StartGlobalInput(); err != nil {
 		return err
 	}
-	s.started = true
+	s.Started = true
 	return nil
 }
 
 // Pump 泵一轮全局输入事件（宿主主循环调用）。
-func (s *InputService) Pump() { rb.PumpGlobalInput() }
+pub func (s *InputService) Pump() { rb.PumpGlobalInput() }
 
 // Stop 停止全局输入捕获。
-func (s *InputService) Stop() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.started {
+pub func (s *InputService) Stop() {
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	if s.Started {
 		rb.StopGlobalInput()
-		s.started = false
+		s.Started = false
 	}
 }
 
 // RegisterHotkeys 注册全局热键（accelerator → 回调）。
-func (s *InputService) RegisterHotkeys(keys map[string]func()) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+pub func (s *InputService) RegisterHotkeys(keys map[string]func()) error {
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
 	for acc, fn := range keys {
 		if err := platform.Shortcut.Register(acc, fn); err != nil {
 			return err
 		}
-		s.hotkeys = append(s.hotkeys, acc)
+		s.Hotkeys = append(s.Hotkeys, acc)
 	}
 	return nil
 }
 
 // UnregisterHotkeys 注销全部已注册热键。
-func (s *InputService) UnregisterHotkeys() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, acc := range s.hotkeys {
+pub func (s *InputService) UnregisterHotkeys() {
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	for _, acc := range s.Hotkeys {
 		_ = platform.Shortcut.Unregister(acc)
 	}
-	s.hotkeys = nil
+	s.Hotkeys = nil
 }
 
 // SetupTray 创建系统托盘图标与菜单。
-func (s *InputService) SetupTray(title string, menu []platform.MenuItem, onClick func()) error {
+pub func (s *InputService) SetupTray(title string, menu []platform.MenuItem, onClick func()) error {
 	icon := TrayIconPNG()
 	if err := platform.Tray.SetIcon(icon); err != nil {
 		return err
@@ -113,10 +113,10 @@ func (s *InputService) SetupTray(title string, menu []platform.MenuItem, onClick
 }
 
 // DestroyTray 销毁托盘图标。
-func (s *InputService) DestroyTray() { _ = platform.Tray.Destroy() }
+pub func (s *InputService) DestroyTray() { _ = platform.Tray.Destroy() }
 
 // TrayIconPNG 生成 32x32 的 Pin 图钉图标（无外部文件依赖）。
-func TrayIconPNG() []byte {
+pub func TrayIconPNG() []byte {
 	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
 	red := color.RGBA{0xf0, 0x43, 0x5a, 255}
 	dark := color.RGBA{0x9b, 0x1c, 0x38, 255}

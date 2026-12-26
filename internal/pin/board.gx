@@ -11,45 +11,45 @@ import (
 )
 
 // PinItem 是一张贴图的持久化元数据（窗口本身由 UI 层按此创建）。
-type PinItem struct {
-	ID          string    `json:"id"`
-	Title       string    `json:"title"`
-	PNGPath     string    `json:"png_path"`
-	X           int       `json:"x"`
-	Y           int       `json:"y"`
-	Width       int       `json:"width"`
-	Height      int       `json:"height"`
-	Opacity     float32   `json:"opacity"`
-	AlwaysOnTop bool      `json:"always_on_top"`
-	Passthrough bool      `json:"passthrough"`
-	Z           int       `json:"z"`
-	CreatedAt   time.Time `json:"created_at"`
-	Source      string    `json:"source"`
+pub type PinItem struct {
+	pub ID          string    `json:"id"`
+	pub Title       string    `json:"title"`
+	pub PNGPath     string    `json:"png_path"`
+	pub X           int       `json:"x"`
+	pub Y           int       `json:"y"`
+	pub Width       int       `json:"width"`
+	pub Height      int       `json:"height"`
+	pub Opacity     float32   `json:"opacity"`
+	pub AlwaysOnTop bool      `json:"always_on_top"`
+	pub Passthrough bool      `json:"passthrough"`
+	pub Z           int       `json:"z"`
+	pub CreatedAt   time.Time `json:"created_at"`
+	pub Source      string    `json:"source"`
 }
 
 // AlignMode 为贴图自动对齐方式。
-type AlignMode string
+pub type AlignMode string
 
 const (
-	AlignLeft   AlignMode = "left"
-	AlignRight  AlignMode = "right"
-	AlignTop    AlignMode = "top"
-	AlignBottom AlignMode = "bottom"
-	AlignCenter AlignMode = "center"
-	AlignSnap   AlignMode = "snap" // 智能吸附到其它贴图的边/角
+	pub AlignLeft   AlignMode = "left"
+	pub AlignRight  AlignMode = "right"
+	pub AlignTop    AlignMode = "top"
+	pub AlignBottom AlignMode = "bottom"
+	pub AlignCenter AlignMode = "center"
+	pub AlignSnap   AlignMode = "snap" // 智能吸附到其它贴图的边/角
 )
 
 // Board 管理多张贴图的 Z 序、对齐和历史恢复。
-type Board struct {
-	mu      sync.Mutex
-	items   map[string]*PinItem
-	seq     int
-	path    string
+pub type Board struct {
+	pub Mu      sync.Mutex
+	pub Items   map[string]*PinItem
+	pub Seq     int
+	pub Path    string
 	workDir string
 }
 
 // NewBoard 创建贴图板；statePath 为空时落在 ~/.config/pin/pins.json。
-func NewBoard(statePath, workDir string) *Board {
+pub func NewBoard(statePath, workDir string) *Board {
 	if statePath == "" {
 		if home, err := os.UserHomeDir(); err == nil {
 			statePath = filepath.Join(home, ".config", "pin", "pins.json")
@@ -65,18 +65,18 @@ func NewBoard(statePath, workDir string) *Board {
 		}
 	}
 	_ = os.MkdirAll(workDir, 0o755)
-	b := &Board{items: make(map[string]*PinItem), path: statePath, workDir: workDir}
+	b := &Board{Items: make(map[string]*PinItem), Path: statePath, workDir: workDir}
 	_ = b.Load()
 	return b
 }
 
 // Add 新增一张贴图并置顶 Z 序。
-func (b *Board) Add(item PinItem) *PinItem {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.seq++
+pub func (b *Board) Add(item PinItem) *PinItem {
+	b.Mu.Lock()
+	defer b.Mu.Unlock()
+	b.Seq++
 	if item.ID == "" {
-		item.ID = "pin-" + time.Now().Format("150405") + "-" + itoa(b.seq)
+		item.ID = "pin-" + time.Now().Format("150405") + "-" + itoa(b.Seq)
 	}
 	if item.Opacity <= 0 || item.Opacity > 1 {
 		item.Opacity = 0.95
@@ -84,14 +84,14 @@ func (b *Board) Add(item PinItem) *PinItem {
 	item.CreatedAt = time.Now()
 	item.Z = b.maxZ() + 1
 	cp := item
-	b.items[cp.ID] = &cp
+	b.Items[cp.ID] = &cp
 	_ = b.saveLocked()
 	return &cp
 }
 
 func (b *Board) maxZ() int {
 	z := 0
-	for _, it := range b.items {
+	for _, it := range b.Items {
 		if it.Z > z {
 			z = it.Z
 		}
@@ -114,10 +114,10 @@ func itoa(n int) string {
 }
 
 // Get 获取贴图元数据。
-func (b *Board) Get(id string) (PinItem, bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	it, ok := b.items[id]
+pub func (b *Board) Get(id string) (PinItem, bool) {
+	b.Mu.Lock()
+	defer b.Mu.Unlock()
+	it, ok := b.Items[id]
 	if !ok {
 		return PinItem{}, false
 	}
@@ -125,11 +125,11 @@ func (b *Board) Get(id string) (PinItem, bool) {
 }
 
 // List 返回全部贴图，按 Z 序升序（底层在前）。
-func (b *Board) List() []PinItem {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	out := make([]PinItem, 0, len(b.items))
-	for _, it := range b.items {
+pub func (b *Board) List() []PinItem {
+	b.Mu.Lock()
+	defer b.Mu.Unlock()
+	out := make([]PinItem, 0, len(b.Items))
+	for _, it := range b.Items {
 		out = append(out, *it)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Z < out[j].Z })
@@ -137,10 +137,10 @@ func (b *Board) List() []PinItem {
 }
 
 // Update 更新贴图位置/透明度/穿透等属性。
-func (b *Board) Update(id string, fn func(*PinItem)) error {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	it, ok := b.items[id]
+pub func (b *Board) Update(id string, fn func(*PinItem)) error {
+	b.Mu.Lock()
+	defer b.Mu.Unlock()
+	it, ok := b.Items[id]
 	if !ok {
 		return errors.New("贴图不存在: " + id)
 	}
@@ -150,35 +150,35 @@ func (b *Board) Update(id string, fn func(*PinItem)) error {
 }
 
 // BringToFront 把贴图提到最前。
-func (b *Board) BringToFront(id string) error {
+pub func (b *Board) BringToFront(id string) error {
 	return b.Update(id, func(it *PinItem) { it.Z = b.maxZ() + 1 })
 }
 
 // Remove 移除一张贴图。
-func (b *Board) Remove(id string) bool {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if _, ok := b.items[id]; !ok {
+pub func (b *Board) Remove(id string) bool {
+	b.Mu.Lock()
+	defer b.Mu.Unlock()
+	if _, ok := b.Items[id]; !ok {
 		return false
 	}
-	delete(b.items, id)
+	delete(b.Items, id)
 	_ = b.saveLocked()
 	return true
 }
 
 // Clear 清空贴图历史。
-func (b *Board) Clear() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.items = make(map[string]*PinItem)
+pub func (b *Board) Clear() {
+	b.Mu.Lock()
+	defer b.Mu.Unlock()
+	b.Items = make(map[string]*PinItem)
 	_ = b.saveLocked()
 }
 
 // Align 计算贴图按 mode 对齐后的坐标（不直接修改，便于调用方施加到窗口）。
-func (b *Board) Align(id string, mode AlignMode, bounds Rect) (int, int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	it, ok := b.items[id]
+pub func (b *Board) Align(id string, mode AlignMode, bounds Rect) (int, int, error) {
+	b.Mu.Lock()
+	defer b.Mu.Unlock()
+	it, ok := b.Items[id]
 	if !ok {
 		return 0, 0, errors.New("贴图不存在: " + id)
 	}
@@ -199,7 +199,7 @@ func (b *Board) Align(id string, mode AlignMode, bounds Rect) (int, int, error) 
 		x, y := it.X, it.Y
 		edgesX := []int{bounds.X, bounds.X + bounds.Width - it.Width, bounds.X + (bounds.Width-it.Width)/2}
 		edgesY := []int{bounds.Y, bounds.Y + bounds.Height - it.Height, bounds.Y + (bounds.Height-it.Height)/2}
-		for _, other := range b.items {
+		for _, other := range b.Items {
 			if other.ID == id {
 				continue
 			}
@@ -232,41 +232,41 @@ func absInt(v int) int {
 }
 
 // WorkDir 返回贴图 PNG 存储目录。
-func (b *Board) WorkDir() string { return b.workDir }
+pub func (b *Board) WorkDir() string { return b.workDir }
 
 func (b *Board) saveLocked() error {
-	if err := os.MkdirAll(filepath.Dir(b.path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(b.Path), 0o755); err != nil {
 		return err
 	}
-	items := make([]PinItem, 0, len(b.items))
-	for _, it := range b.items {
-		items = append(items, *it)
+	Items := make([]PinItem, 0, len(b.Items))
+	for _, it := range b.Items {
+		Items = append(Items, *it)
 	}
-	data, err := json.MarshalIndent(items, "", "  ")
+	data, err := json.MarshalIndent(Items, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(b.path, data, 0o644)
+	return os.WriteFile(b.Path, data, 0o644)
 }
 
 // Load 从磁盘恢复贴图历史。
-func (b *Board) Load() error {
-	data, err := os.ReadFile(b.path)
+pub func (b *Board) Load() error {
+	data, err := os.ReadFile(b.Path)
 	if err != nil {
 		return err
 	}
-	var items []PinItem
-	if err := json.Unmarshal(data, &items); err != nil {
+	var Items []PinItem
+	if err := json.Unmarshal(data, &Items); err != nil {
 		return err
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.items = make(map[string]*PinItem, len(items))
-	for i := range items {
-		it := items[i]
-		b.items[it.ID] = &it
+	b.Mu.Lock()
+	defer b.Mu.Unlock()
+	b.Items = make(map[string]*PinItem, len(Items))
+	for i := range Items {
+		it := Items[i]
+		b.Items[it.ID] = &it
 		if it.Z > b.maxZ() {
-			b.seq = it.Z
+			b.Seq = it.Z
 		}
 	}
 	return nil

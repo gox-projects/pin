@@ -9,8 +9,8 @@ package main
 //
 // 新行为：常驻主进程在启动后预孵化 standby 子进程，子进程以 Hidden
 // 窗口创建后进入待命（surface/事件循环全部就绪）；触发时主进程经
-// stdin 管道下发会话参数，子进程 SetVisible(true) 立即上屏（毫秒级）。
-// 会话结束后子进程隐藏窗口复用（不退出）；stdin EOF（主进程退出）
+// Stdin 管道下发会话参数，子进程 SetVisible(true) 立即上屏（毫秒级）。
+// 会话结束后子进程隐藏窗口复用（不退出）；Stdin EOF（主进程退出）
 // 自动跟随退出。任一环节失败回退旧的冷启动路径。
 
 import (
@@ -31,16 +31,16 @@ const (
 	warmEditor  = "editor"
 )
 
-// warmChild 一个待命子进程：stdin 管道下发触发 JSON，stdout 读状态行
-// （ready=窗口就绪可触发 / done=会话结束回到待命）。
+// warmChild 一个待命子进程：Stdin 管道下发触发 JSON，stdout 读状态行
+// （Ready=窗口就绪可触发 / done=会话结束回到待命）。
 type warmChild struct {
-	kind  string
-	cmd   *exec.Cmd
-	stdin io.WriteCloser
-	ready chan struct{}
-	once  sync.Once
-	idle  atomic.Bool
-	dead  atomic.Bool
+	pub Kind  string
+	pub Cmd   *exec.Cmd
+	pub Stdin io.WriteCloser
+	pub Ready chan struct{}
+	pub Once  sync.Once
+	pub Idle  atomic.Bool
+	pub Dead  atomic.Bool
 }
 
 var (
@@ -49,89 +49,89 @@ var (
 )
 
 // spawnWarm 孵化一个 standby 子进程。子进程以隐藏窗口启动，
-// stdout 输出 ready/done 状态行；stdin EOF 即退出。
-func spawnWarm(kind string) *warmChild {
-	cmd := exec.Command(selfBin(), "-mode="+kind, "-standby=1")
-	stdin, err := cmd.StdinPipe()
+// stdout 输出 Ready/done 状态行；Stdin EOF 即退出。
+func spawnWarm(Kind string) *warmChild {
+	Cmd := exec.Command(selfBin(), "-mode="+Kind, "-standby=1")
+	Stdin, err := Cmd.StdinPipe()
 	if err != nil {
-		debugf("warm %s stdin 管道失败: %v", kind, err)
+		debugf("warm %s Stdin 管道失败: %v", Kind, err)
 		return nil
 	}
-	stdout, err := cmd.StdoutPipe()
+	stdout, err := Cmd.StdoutPipe()
 	if err != nil {
-		debugf("warm %s stdout 管道失败: %v", kind, err)
+		debugf("warm %s stdout 管道失败: %v", Kind, err)
 		return nil
 	}
 	if os.Getenv("PIN_DEBUG") != "" {
-		cmd.Stderr = os.Stderr
+		Cmd.Stderr = os.Stderr
 	}
-	if err := cmd.Start(); err != nil {
-		debugf("warm %s 启动失败: %v", kind, err)
+	if err := Cmd.Start(); err != nil {
+		debugf("warm %s 启动失败: %v", Kind, err)
 		return nil
 	}
-	wc := &warmChild{kind: kind, cmd: cmd, stdin: stdin, ready: make(chan struct{})}
+	wc := &warmChild{Kind: Kind, Cmd: Cmd, Stdin: Stdin, Ready: make(chan struct{})}
 	go func() {
 		sc := bufio.NewScanner(stdout)
 		sc.Buffer(make([]byte, 64*1024), 1024*1024)
 		for sc.Scan() {
 			switch sc.Text() {
 			case "ready":
-				wc.idle.Store(true)
-				wc.once.Do(func() { close(wc.ready) })
+				wc.Idle.Store(true)
+				wc.Once.Do(func() { close(wc.Ready) })
 			case "done":
 				// 会话结束（窗口已隐藏），回到待命可复用。
-				wc.idle.Store(true)
+				wc.Idle.Store(true)
 			}
 		}
 		// stdout 关闭 = 进程退出（X 关窗 / 崩溃 / 主进程 EOF）。
-		wc.dead.Store(true)
+		wc.Dead.Store(true)
 	}()
-	go func() { _ = cmd.Wait() }()
-	debugf("warm %s spawned pid=%d", kind, cmd.Process.Pid)
+	go func() { _ = Cmd.Wait() }()
+	debugf("warm %s spawned pid=%d", Kind, Cmd.Process.Pid)
 	return wc
 }
 
 // getWarm 取一个就绪且空闲的待命子进程；槽位为空/死亡则现场孵化并
 // 等待就绪（后台预热时也会走到这里兜底）。拿不到返回 nil，调用方回退冷启动。
-func getWarm(kind string, timeout time.Duration) *warmChild {
+func getWarm(Kind string, timeout time.Duration) *warmChild {
 	warmMu.Lock()
-	wc := warmSlots[kind]
+	wc := warmSlots[Kind]
 	warmMu.Unlock()
-	if wc == nil || wc.dead.Load() {
-		wc = spawnWarm(kind)
+	if wc == nil || wc.Dead.Load() {
+		wc = spawnWarm(Kind)
 		if wc == nil {
 			return nil
 		}
 		warmMu.Lock()
-		warmSlots[kind] = wc
+		warmSlots[Kind] = wc
 		warmMu.Unlock()
 	}
 	select {
-	case <-wc.ready:
+	case <-wc.Ready:
 	case <-time.After(timeout):
-		debugf("warm %s 等待就绪超时(%v)", kind, timeout)
+		debugf("warm %s 等待就绪超时(%v)", Kind, timeout)
 		return nil
 	}
-	if !wc.idle.Load() || wc.dead.Load() {
-		debugf("warm %s 忙碌/死亡，回退冷启动", kind)
+	if !wc.Idle.Load() || wc.Dead.Load() {
+		debugf("warm %s 忙碌/死亡，回退冷启动", Kind)
 		return nil
 	}
 	return wc
 }
 
 // trigger 下发一条会话触发 JSON（换行结尾）；写失败视为子进程死亡。
-func (wc *warmChild) trigger(v any) bool {
-	if wc == nil || wc.dead.Load() {
+pub func (wc *warmChild) trigger(v any) bool {
+	if wc == nil || wc.Dead.Load() {
 		return false
 	}
 	b, err := json.Marshal(v)
 	if err != nil {
 		return false
 	}
-	wc.idle.Store(false)
-	if _, err := wc.stdin.Write(append(b, '\n')); err != nil {
-		debugf("warm %s 触发写入失败: %v", wc.kind, err)
-		wc.dead.Store(true)
+	wc.Idle.Store(false)
+	if _, err := wc.Stdin.Write(append(b, '\n')); err != nil {
+		debugf("warm %s 触发写入失败: %v", wc.Kind, err)
+		wc.Dead.Store(true)
 		return false
 	}
 	return true

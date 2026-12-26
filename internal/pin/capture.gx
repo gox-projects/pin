@@ -21,49 +21,49 @@ import (
 )
 
 // Screen 描述一台物理显示器。
-type Screen = rb.CaptureScreen
+pub type Screen = rb.CaptureScreen
 
 // Window 描述一个系统顶层窗口。
-type Window = rb.CaptureWindowInfo
+pub type Window = rb.CaptureWindowInfo
 
 // Rect 是虚拟桌面物理像素矩形。
-type Rect = rb.CaptureRect
+pub type Rect = rb.CaptureRect
 
 // Shot 是一次抓屏结果（含来源与时间戳）。
-type Shot struct {
-	Image     *image.RGBA
-	Source    string // "region" / "window" / "screen" / "clipboard"
-	Title     string
-	Rect      Rect
-	CreatedAt time.Time
-	ID        string
+pub type Shot struct {
+	pub Image     *image.RGBA
+	pub Source    string // "region" / "window" / "screen" / "clipboard"
+	pub Title     string
+	pub Rect      Rect
+	pub CreatedAt time.Time
+	pub ID        string
 }
 
 // CaptureService 负责屏幕/窗口/区域采集与截图历史。
-type CaptureService struct {
-	mu      sync.Mutex
+pub type CaptureService struct {
+	pub Mu      sync.Mutex
 	history []*Shot
-	seq     int
-	dir     string // 截图保存目录（默认 ~/Pictures/Pin）
+	pub Seq     int
+	pub Dir     string // 截图保存目录（默认 ~/Pictures/Pin）
 }
 
-// NewCaptureService 创建采集服务；dir 为空时使用 ~/Pictures/Pin。
-func NewCaptureService(dir string) *CaptureService {
-	if dir == "" {
+// NewCaptureService 创建采集服务；Dir 为空时使用 ~/Pictures/Pin。
+pub func NewCaptureService(Dir string) *CaptureService {
+	if Dir == "" {
 		if home, err := os.UserHomeDir(); err == nil {
-			dir = filepath.Join(home, "Pictures", "Pin")
+			Dir = filepath.Join(home, "Pictures", "Pin")
 		} else {
-			dir = "PinShots"
+			Dir = "PinShots"
 		}
 	}
-	return &CaptureService{dir: dir}
+	return &CaptureService{Dir: Dir}
 }
 
 // Screens 枚举所有显示器。
-func (s *CaptureService) Screens() ([]Screen, error) { return rb.CaptureScreens() }
+pub func (s *CaptureService) Screens() ([]Screen, error) { return rb.CaptureScreens() }
 
 // PrimaryScreen 返回主显示器；无显示器时返回错误。
-func (s *CaptureService) PrimaryScreen() (Screen, error) {
+pub func (s *CaptureService) PrimaryScreen() (Screen, error) {
 	all, err := rb.CaptureScreens()
 	if err != nil || len(all) == 0 {
 		return Screen{}, errors.New("未检测到显示器")
@@ -77,7 +77,7 @@ func (s *CaptureService) PrimaryScreen() (Screen, error) {
 }
 
 // Windows 枚举系统可见顶层窗口，按面积从大到小排序（大窗口优先命中）。
-func (s *CaptureService) Windows() ([]Window, error) {
+pub func (s *CaptureService) Windows() ([]Window, error) {
 	ws, err := rb.ListWindows()
 	if err != nil {
 		return nil, err
@@ -89,7 +89,7 @@ func (s *CaptureService) Windows() ([]Window, error) {
 }
 
 // WindowByPoint 找到包含虚拟桌面坐标 (x,y) 的最小顶层窗口（智能窗口选取）。
-func (s *CaptureService) WindowByPoint(x, y int) (Window, bool, error) {
+pub func (s *CaptureService) WindowByPoint(x, y int) (Window, bool, error) {
 	ws, err := rb.ListWindows()
 	if err != nil {
 		return Window{}, false, err
@@ -112,7 +112,7 @@ func (s *CaptureService) WindowByPoint(x, y int) (Window, bool, error) {
 }
 
 // ScreenRect 抓取虚拟桌面物理坐标区域。
-func (s *CaptureService) ScreenRect(x, y, w, h int) (*Shot, error) {
+pub func (s *CaptureService) ScreenRect(x, y, w, h int) (*Shot, error) {
 	img, err := rb.CaptureScreenRect(x, y, w, h)
 	if err != nil {
 		return nil, err
@@ -121,7 +121,7 @@ func (s *CaptureService) ScreenRect(x, y, w, h int) (*Shot, error) {
 }
 
 // FullScreen 抓取主屏全屏。
-func (s *CaptureService) FullScreen() (*Shot, error) {
+pub func (s *CaptureService) FullScreen() (*Shot, error) {
 	sc, err := s.PrimaryScreen()
 	if err != nil {
 		return nil, err
@@ -135,7 +135,7 @@ func (s *CaptureService) FullScreen() (*Shot, error) {
 }
 
 // WindowShot 抓取指定窗口。
-func (s *CaptureService) WindowShot(id uint64) (*Shot, error) {
+pub func (s *CaptureService) WindowShot(id uint64) (*Shot, error) {
 	var title string
 	if ws, err := rb.ListWindows(); err == nil {
 		for _, w := range ws {
@@ -153,7 +153,7 @@ func (s *CaptureService) WindowShot(id uint64) (*Shot, error) {
 }
 
 // ToRGBA 把任意 image.Image 转成紧凑 RGBA。
-func ToRGBA(src image.Image) *image.RGBA {
+pub func ToRGBA(src image.Image) *image.RGBA {
 	if src == nil {
 		return nil
 	}
@@ -171,7 +171,7 @@ func ToRGBA(src image.Image) *image.RGBA {
 }
 
 // ClipboardShot 从剪贴板读取 PNG 图片（支持从其它程序直接贴图）。
-func (s *CaptureService) ClipboardShot() (*Shot, error) {
+pub func (s *CaptureService) ClipboardShot() (*Shot, error) {
 	pngBytes, err := platform.Clipboard.Image()
 	if err != nil {
 		return nil, err
@@ -196,16 +196,16 @@ func parseID(s string) uint64 {
 }
 
 func (s *CaptureService) record(img *image.RGBA, source, title string, rect Rect) *Shot {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.seq++
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	s.Seq++
 	shot := &Shot{
 		Image:     img,
 		Source:    source,
 		Title:     title,
 		Rect:      rect,
 		CreatedAt: time.Now(),
-		ID:        fmt.Sprintf("shot-%d", s.seq),
+		ID:        fmt.Sprintf("shot-%d", s.Seq),
 	}
 	s.history = append(s.history, shot)
 	if len(s.history) > 60 {
@@ -215,9 +215,9 @@ func (s *CaptureService) record(img *image.RGBA, source, title string, rect Rect
 }
 
 // History 返回最近截图（新到旧）。
-func (s *CaptureService) History() []*Shot {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+pub func (s *CaptureService) History() []*Shot {
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
 	out := make([]*Shot, len(s.history))
 	for i := range s.history {
 		out[i] = s.history[len(s.history)-1-i]
@@ -225,8 +225,8 @@ func (s *CaptureService) History() []*Shot {
 	return out
 }
 
-// SavePNG 把截图保存到指定路径；path 为空时自动命名到截图目录。
-func (s *CaptureService) SavePNG(shot *Shot, path string) (string, error) {
+// SavePNG 把截图保存到指定路径；Path 为空时自动命名到截图目录。
+pub func (s *CaptureService) SavePNG(shot *Shot, Path string) (string, error) {
 	if shot == nil || shot.Image == nil {
 		return "", errors.New("空截图")
 	}
@@ -234,23 +234,23 @@ func (s *CaptureService) SavePNG(shot *Shot, path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if path == "" {
-		if err := os.MkdirAll(s.dir, 0o755); err != nil {
+	if Path == "" {
+		if err := os.MkdirAll(s.Dir, 0o755); err != nil {
 			return "", err
 		}
-		path = filepath.Join(s.dir, time.Now().Format("Pin_20060102_150405.000.png"))
+		Path = filepath.Join(s.Dir, time.Now().Format("Pin_20060102_150405.000.png"))
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(Path), 0o755); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(path, png, 0o644); err != nil {
+	if err := os.WriteFile(Path, png, 0o644); err != nil {
 		return "", err
 	}
-	return path, nil
+	return Path, nil
 }
 
 // CopyImageToClipboard 把图像写入系统剪贴板（PNG）。
-func CopyImageToClipboard(img image.Image) error {
+pub func CopyImageToClipboard(img image.Image) error {
 	pngBytes, err := rb.EncodeCapturePNG(img)
 	if err != nil {
 		return err

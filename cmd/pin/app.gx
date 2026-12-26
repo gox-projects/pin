@@ -9,9 +9,9 @@ import (
 pub func App(props scene.Props) *scene.Instance {
     return <div bg={cBg} color={cText} font-size="13" width="100%" height="100%" flex-direction="column">
         // 顶部栏
-        <div height="54" padding="0 18" flex-direction="row" align-items="center" justify-content="space-between" bg={cPanel} border-bottom={cLine} border-bottom-width="1">
-            <div flex-direction="row" align-items="center" gap="10">
-                <div bg="linear-gradient(135deg, #ff453a 0%, #ff2d55 100%)" width="32" height="32" border-radius="10" corner-style={cornerStyle} flex-direction="column" align-items="center" justify-content="center">
+        <div height="54" padding="0 18" flex-direction="row" align-Items="center" justify-content="space-between" bg={cPanel} border-bottom={cLine} border-bottom-width="1">
+            <div flex-direction="row" align-Items="center" gap="10">
+                <div bg="linear-gradient(135deg, #ff453a 0%, #ff2d55 100%)" width="32" height="32" border-radius="10" corner-style={cornerStyle} flex-direction="column" align-Items="center" justify-content="center">
                     <span color="#ffffff" font-size="16" weight="bold">P</span>
                 </div>
                 <div flex-direction="column" gap="1">
@@ -19,7 +19,7 @@ pub func App(props scene.Props) *scene.Instance {
                     <span color={cText2} font-size="10">截图 · 标注 · 贴图 · 取色 · 二维码 · 录屏</span>
                 </div>
             </div>
-            <div flex-direction="row" align-items="center" gap="8" bg={cSurface} border={cLine} border-width="1" border-radius="999" padding="6 12">
+            <div flex-direction="row" align-Items="center" gap="8" bg={cSurface} border={cLine} border-width="1" border-radius="999" padding="6 12">
                 <span bg={PickStr(recording, cRed, cGreen)} width="6" height="6" border-radius="999"/>
                 <span color={cText2} font-size="11">{status}</span>
             </div>
@@ -96,7 +96,7 @@ pub func App(props scene.Props) *scene.Instance {
                     <div gx-role="button" cursor="pointer" onClick={() => chooseColorFmt(2)} bg={PickStr(colorFmt == 2, cAccentDim, cSurface)} border={cLine} border-width="1" border-radius={radSmall} corner-style={cornerStyle} height="24" padding="0 8"><span color={cText} font-size="10">HSL</span></div>
                     <div gx-role="button" cursor="pointer" onClick={() => chooseColorFmt(3)} bg={PickStr(colorFmt == 3, cAccentDim, cSurface)} border={cLine} border-width="1" border-radius={radSmall} corner-style={cornerStyle} height="24" padding="0 8"><span color={cText} font-size="10">HSV</span></div>
                 </div>
-                <div flex-direction="row" align-items="center" gap="8" bg={cSurface} border={cLine} border-width="1" border-radius={radSmall} corner-style={cornerStyle} padding="7 9" width="100%">
+                <div flex-direction="row" align-Items="center" gap="8" bg={cSurface} border={cLine} border-width="1" border-radius={radSmall} corner-style={cornerStyle} padding="7 9" width="100%">
                     <span bg={pickedColor} width="18" height="18" border-radius="5" corner-style={cornerStyle} border={cLine} border-width="1"/>
                     <span color={cText} font-size="11" weight="bold">{pickRGB}</span>
                 </div>
@@ -174,7 +174,7 @@ pub func App(props scene.Props) *scene.Instance {
         </div>
 
         // 底部状态栏
-        <div height="26" padding="0 18" flex-direction="row" align-items="center" justify-content="space-between" bg={cPanel} border-top={cLine} border-top-width="1">
+        <div height="26" padding="0 18" flex-direction="row" align-Items="center" justify-content="space-between" bg={cPanel} border-top={cLine} border-top-width="1">
             <span color={cText3} font-size="10">Pin · GX + gox-backend · 离线本地运行</span>
             <span color={cText3} font-size="10">{fmt.sprint("截图 ", shotCount, " · 贴图 ", pinCount)}</span>
         </div>
@@ -185,7 +185,7 @@ pub func App(props scene.Props) *scene.Instance {
 // 几何由 Go（toolbar.go tbItemsList）计算下发，这里只负责渲染。
 pub func Toolbar(props scene.Props) *scene.Instance {
     return <div bg="#00000000" width="100%" height="100%" flex-direction="column">
-        <div width="100%" height="100%" bg="#1c1c1eee" border="#ffffff2e" border-width="1" border-radius="14" corner-style={cornerStyle} flex-direction="row" align-items="center">
+        <div width="100%" height="100%" bg="#1c1c1eee" border="#ffffff2e" border-width="1" border-radius="14" corner-style={cornerStyle} flex-direction="row" align-Items="center">
             <For each={tbItems} key={(it TbItem) => it.ID}>{(it TbItem) => <TbCell item={it}/>}</For>
         </div>
     </div>
@@ -195,7 +195,7 @@ pub func Toolbar(props scene.Props) *scene.Instance {
 pub func TbCell(props scene.Props) *scene.Instance {
     let it = scene.get[TbItem](props, "item")()
     let isRec = it.ID == "rec"
-    return <div position="absolute" left={fmt.sprint(it.X)} top={fmt.sprint(tbBtnY)} width={fmt.sprint(it.W)} height={fmt.sprint(tbBtn)} gx-role="button" cursor="pointer" onClick={() => tbAct(it.ID)} bg={PickStr(isRec, PickStr(recording, cRed, cSurface), cSurface)} border={cLine} border-width="1" border-radius="10" corner-style={cornerStyle} flex-direction="column" align-items="center" justify-content="center">
+    return <div position="absolute" left={fmt.sprint(it.X)} top={fmt.sprint(tbBtnY)} width={fmt.sprint(it.W)} height={fmt.sprint(tbBtn)} gx-role="button" cursor="pointer" onClick={() => tbAct(it.ID)} bg={PickStr(isRec, PickStr(recording, cRed, cSurface), cSurface)} border={cLine} border-width="1" border-radius="10" corner-style={cornerStyle} flex-direction="column" align-Items="center" justify-content="center">
         <SvgIcon src={it.Icon} size="20" color={PickStr(isRec, PickStr(recording, "#ffffff", cRed), "#c9c9cf")} stroke-width="1.9"/>
     </div>
 }

@@ -32,12 +32,12 @@ const (
 )
 
 // BarItem 工具条条目：btn 普通按钮 / sep 分隔条。
-type BarItem struct {
-	ID   string
-	Kind string
-	Icon string // 24×24 网格 SVG 文本（矢量，经 widgets.icon 绘制）
-	X    int    // 条内偏移（由 Go 计算，渲染与命中测试共用）
-	W    int
+pub type BarItem struct {
+	pub ID   string
+	pub Kind string
+	pub Icon string // 24×24 网格 SVG 文本（矢量，经 widgets.icon 绘制）
+	pub X    int    // 条内偏移（由 Go 计算，渲染与命中测试共用）
+	pub W    int
 }
 
 // barItemsList 工具条条目定义（PixPin 式：工具 | 撤销重做 | 面板 | 动作）。
@@ -57,24 +57,24 @@ func barItemsList() []BarItem {
 }
 
 // layoutBarItems 为每个条目计算条内偏移并返回总宽。
-func layoutBarItems(items []BarItem) (int, []BarItem) {
+func layoutBarItems(Items []BarItem) (int, []BarItem) {
 	x := barPadH
-	for i := range items {
-		items[i].X = x
-		x += items[i].W + barGap
+	for i := range Items {
+		Items[i].X = x
+		x += Items[i].W + barGap
 	}
-	return x - barGap + barPadH, items
+	return x - barGap + barPadH, Items
 }
 
 // editorGeom 编辑器窗口几何：图窗口与选区一致时工具条悬浮在图片底部；
 // 选区太窄放不下工具条时，窗口加宽居中图片、工具条排在图片下方。
 type editorGeom struct {
-	WinW, WinH       int  // 窗口尺寸
-	ImgX, ImgY       int  // 图片在窗口内的偏移
-	ImgW, ImgH       int  // 图片显示尺寸
-	BarX, BarY, BarW int  // 工具条位置（悬浮时与图片重叠）
-	PanelX, PanelY   int  // 弹出面板位置（工具条上方）
-	Overlay          bool // 工具条是否悬浮在图片上
+	pub WinW, WinH       int  // 窗口尺寸
+	pub ImgX, ImgY       int  // 图片在窗口内的偏移
+	pub ImgW, ImgH       int  // 图片显示尺寸
+	pub BarX, BarY, BarW int  // 工具条位置（悬浮时与图片重叠）
+	pub PanelX, PanelY   int  // 弹出面板位置（工具条上方）
+	pub Overlay          bool // 工具条是否悬浮在图片上
 }
 
 func editorLayout(iw, ih, dispW, dispH int) editorGeom {
@@ -106,19 +106,19 @@ func editorLayout(iw, ih, dispW, dispH int) editorGeom {
 	return g
 }
 
-// editorRef 当前标注编辑器引用（仅 editor 子进程设置），供工具条动作使用。
+// editorRef 当前标注编辑器引用（仅 Editor 子进程设置），供工具条动作使用。
 var editorRef struct {
-	ed      *pin.Editor
-	geom    editorGeom
-	refresh func()
-	save    func()
-	close   func()
+	Ed      *pin.Editor
+	Geom    editorGeom
+	Refresh func()
+	Save    func()
+	Close   func()
 }
 
 // publishEditorBar 把几何与条目写入 sig，供 GX 渲染。
 func publishEditorBar(g editorGeom) {
-	_, items := layoutBarItems(barItemsList())
-	setBarItems(items)
+	_, Items := layoutBarItems(barItemsList())
+	setBarItems(Items)
 	setBarX(g.BarX)
 	setBarY(g.BarY)
 	setBarW(g.BarW)
@@ -140,7 +140,7 @@ func inRect(x, y, rx, ry, rw, rh int) bool {
 
 // hitEditorBar 命中测试：点落在工具条或弹出面板上时返回 true，绘图层应忽略。
 func hitEditorBar(x, y int) bool {
-	g := editorRef.geom
+	g := editorRef.Geom
 	if g.WinW == 0 {
 		return false
 	}
@@ -154,8 +154,8 @@ func hitEditorBar(x, y int) bool {
 }
 
 // BarAction 悬浮工具条动作派发（GX onClick 调用）。
-func BarAction(id string) {
-	ed := editorRef.ed
+pub func BarAction(id string) {
+	ed := editorRef.Ed
 	if ed == nil {
 		return
 	}
@@ -165,13 +165,13 @@ func BarAction(id string) {
 		setEditorTool(strings.TrimPrefix(id, "tool_"))
 	case id == "undo":
 		if ed.Undo() {
-			editorRef.refresh()
-			editorRef.save()
+			editorRef.Refresh()
+			editorRef.Save()
 		}
 	case id == "redo":
 		if ed.Redo() {
-			editorRef.refresh()
-			editorRef.save()
+			editorRef.Refresh()
+			editorRef.Save()
 		}
 	case id == "panel_color":
 		if editorPanel() == "color" {
@@ -208,19 +208,19 @@ func BarAction(id string) {
 	case id == "copy":
 		editorCopyImage()
 	case id == "save":
-		editorRef.save()
+		editorRef.Save()
 		_ = platform.Clipboard.SetText(editorImagePath)
 		setStatusMsg("ok", "已保存并复制路径: %s", editorImagePath)
 	case id == "close":
-		if editorRef.close != nil {
-			editorRef.close()
+		if editorRef.Close != nil {
+			editorRef.Close()
 		}
 	}
 }
 
 // editorRunOCR 在标注窗内异步识别（不阻塞 UI）。
 func editorRunOCR() {
-	ed := editorRef.ed
+	ed := editorRef.Ed
 	if ed == nil {
 		return
 	}
@@ -244,7 +244,7 @@ func editorRunOCR() {
 
 // editorMaskPreset 敏感词一键打码（手机号/身份证/银行卡/邮箱）。
 func editorMaskPreset(preset string) {
-	ed := editorRef.ed
+	ed := editorRef.Ed
 	if ed == nil {
 		return
 	}
@@ -260,13 +260,13 @@ func editorMaskPreset(preset string) {
 		return
 	}
 	applyMaskRects(ed, rects, "敏感信息")
-	editorRef.refresh()
-	editorRef.save()
+	editorRef.Refresh()
+	editorRef.Save()
 }
 
 // editorPinThis 把当前标注结果钉到桌面。
 func editorPinThis() {
-	ed := editorRef.ed
+	ed := editorRef.Ed
 	if ed == nil {
 		return
 	}
@@ -275,26 +275,26 @@ func editorPinThis() {
 		setStatusMsg("error", "生成贴图失败: %v", err)
 		return
 	}
-	p := filepath.Join(os.TempDir(), fmt.Sprintf("pin-editor-%d.png", os.Getpid()))
+	p := filepath.Join(os.TempDir(), fmt.Sprintf("pin-Editor-%d.png", os.Getpid()))
 	if err := os.WriteFile(p, data, 0o644); err != nil {
 		setStatusMsg("error", "写入贴图失败: %v", err)
 		return
 	}
 	img := ed.Result()
 	b := img.Bounds()
-	cmd := exec.Command(selfBin(), "-mode=pin", "-image="+p,
+	Cmd := exec.Command(selfBin(), "-mode=pin", "-image="+p,
 		"-w="+strconv.Itoa(b.Dx()), "-h="+strconv.Itoa(b.Dy()))
-	startDetached(cmd)
+	startDetached(Cmd)
 	setStatusMsg("ok", "已贴图 %d×%d", b.Dx(), b.Dy())
 }
 
 // editorCopyImage 保存当前标注结果并复制文件路径到剪贴板。
 func editorCopyImage() {
-	ed := editorRef.ed
+	ed := editorRef.Ed
 	if ed == nil {
 		return
 	}
-	editorRef.save()
+	editorRef.Save()
 	if err := platform.Clipboard.SetText(editorImagePath); err != nil {
 		setStatusMsg("error", "复制失败: %v", err)
 		return

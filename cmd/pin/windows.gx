@@ -4,9 +4,9 @@ package main
 //
 // Rust 后端每窗独立 winit EventLoop（同进程创建第二窗会 panic），
 // 因此按 PixPin 的形态采用「主进程 + 独立功能窗口进程」：
-//   - main（本进程）：主面板 + 全局输入（热键/取色）+ 截图历史与贴图管理；
+//   - Main（本进程）：主面板 + 全局输入（热键/取色）+ 截图历史与贴图管理；
 //   - overlay 子进程：全屏透明框选覆盖层，拖拽完成把物理坐标写入 JSON 退出；
-//   - editor 子进程：标注编辑器（矩形/椭圆/直线/箭头/画笔/滤镜/取色/撤销）；
+//   - Editor 子进程：标注编辑器（矩形/椭圆/直线/箭头/画笔/滤镜/取色/撤销）；
 //   - pin 子进程：桌面贴图（透明无边框置顶 + 区域穿透 + 拖拽移动）。
 // 每个进程只渲染一扇窗口，完全符合后端单窗约束，且窗口崩溃互相隔离。
 
@@ -79,7 +79,7 @@ func runToolbar() {
 	e := eng()
 	bootStage("toolbar: begin")
 	handle := app.Use(rb.NewBackend())
-	e.host = handle
+	e.Host = handle
 	publishToolbar()
 	barW, _ := tbItemsList()
 	mainApp, err := handle.Render(func() any { return Toolbar(scene.Props{}) }, app.WindowConfig{
@@ -91,12 +91,12 @@ func runToolbar() {
 		fmt.Fprintln(os.Stderr, "工具条窗口启动失败:", err)
 		os.Exit(1)
 	}
-	e.main = mainApp
-	e.win = handle.WindowOf(mainApp).(*rb.Window)
+	e.Main = mainApp
+	e.Win = handle.WindowOf(mainApp).(*rb.Window)
 	wireToolbarDispatcher()
 
 	if traySupported() {
-		_ = e.input.SetupTray("Pin", []platform.MenuItem{
+		_ = e.Input.SetupTray("Pin", []platform.MenuItem{
 			{ID: "pin-region", Label: "框选截图 (F1)", Accelerator: "F1", OnClick: beginRegionSelect},
 			{ID: "pin-window", Label: "窗口截图 (F2)", Accelerator: "F2", OnClick: shotWindowUnderCursor},
 			{ID: "pin-full", Label: "全屏截图 (F3)", Accelerator: "F3", OnClick: func() { DoAction("shot_full") }},
@@ -105,26 +105,26 @@ func runToolbar() {
 			{ID: "pin-settings", Label: "设置…", OnClick: openSettingsWindow},
 			{ID: "pin-sep", Separator: true},
 			{ID: "pin-exit", Label: "退出", OnClick: func() { _ = handle.Close() }},
-		}, func() { _ = e.main.DrawNow() })
+		}, func() { _ = e.Main.DrawNow() })
 	}
 
 	startGlobalInput()
 	// 预热待命子进程（覆盖层 + 标注编辑器）：托盘/F1 触发时窗口立即上屏。
 	go prewarmStandbys()
 	_ = handle.Run()
-	e.input.Stop()
-	e.input.UnregisterHotkeys()
-	e.input.DestroyTray()
+	e.Input.Stop()
+	e.Input.UnregisterHotkeys()
+	e.Input.DestroyTray()
 }
 
 // startGlobalInput 全局热键/取色轮询（仅常驻主进程启动一次）。
 func startGlobalInput() {
 	e := eng()
-	e.input.SetHandler(onGlobalInput)
-	if err := e.input.Start(); err == nil {
+	e.Input.SetHandler(onGlobalInput)
+	if err := e.Input.Start(); err == nil {
 		go func() {
 			for {
-				e.input.Pump()
+				e.Input.Pump()
 				time.Sleep(16 * time.Millisecond)
 			}
 		}()
@@ -137,8 +137,8 @@ func startGlobalInput() {
 func wireToolbarDispatcher() {
 	e := eng()
 	inputHit := rb.NewHitTranslator()
-	e.win.SetDispatcher(func(ev rb.InputEvent) {
-		root := e.main.Instance().Root()
+	e.Win.SetDispatcher(func(ev rb.InputEvent) {
+		root := e.Main.Instance().Root()
 		if root == nil {
 			return
 		}
@@ -172,7 +172,7 @@ func runDesktop(build func() any) {
 	e := eng()
 	bootStage("settings: begin")
 	handle := app.Use(rb.NewBackend())
-	e.host = handle
+	e.Host = handle
 	mainApp, err := handle.Render(build, app.WindowConfig{
 		Title: "Pin 设置 · 截图 标注 贴图 OCR 录屏", Width: 1100, Height: 740,
 	})
@@ -181,8 +181,8 @@ func runDesktop(build func() any) {
 		fmt.Fprintln(os.Stderr, "设置窗启动失败:", err)
 		os.Exit(1)
 	}
-	e.main = mainApp
-	e.win = handle.WindowOf(mainApp).(*rb.Window)
+	e.Main = mainApp
+	e.Win = handle.WindowOf(mainApp).(*rb.Window)
 	wireMainDispatcher()
 	_ = handle.Run()
 }
@@ -190,11 +190,11 @@ func runDesktop(build func() any) {
 func wireMainDispatcher() {
 	e := eng()
 	inputHit := rb.NewHitTranslator()
-	e.win.SetDispatcher(func(ev rb.InputEvent) {
+	e.Win.SetDispatcher(func(ev rb.InputEvent) {
 		if os.Getenv("PIN_DEBUG") != "" && ev.Kind == "click" {
 			debugf("click node=%s x=%.1f y=%.1f", ev.NodeID, ev.X, ev.Y)
 		}
-		root := e.main.Instance().Root()
+		root := e.Main.Instance().Root()
 		if root == nil {
 			return
 		}
@@ -203,7 +203,7 @@ func wireMainDispatcher() {
 				return
 			}
 		}
-		if applyPinTextCommand(e.main, ev) {
+		if applyPinTextCommand(e.Main, ev) {
 			return
 		}
 		switch ev.Kind {
@@ -330,7 +330,7 @@ func onGlobalInput(ev pin.GlobalInputEvent) {
 }
 
 func pickScreenColor(x, y int) {
-	shot, err := eng().capture.ScreenRect(x, y, 1, 1)
+	shot, err := eng().Capture.ScreenRect(x, y, 1, 1)
 	if err != nil {
 		setStatusMsg("error", "取色失败: %v", err)
 		return
@@ -354,10 +354,10 @@ func pickScreenColor(x, y int) {
 // ---- 框选覆盖层（独立进程）----
 
 type regionResult struct {
-	X int `json:"x"`
-	Y int `json:"y"`
-	W int `json:"w"`
-	H int `json:"h"`
+	pub X int `json:"x"`
+	pub Y int `json:"y"`
+	pub W int `json:"w"`
+	pub H int `json:"h"`
 }
 
 // waitForRegion 等待框选子进程写出结果（待命模式进程不退出，靠文件约定）。
@@ -384,7 +384,7 @@ func beginRegionSelect() {
 		defer overlayRunning.Store(false)
 		out := filepath.Join(os.TempDir(), fmt.Sprintf("pin-region-%d.json", time.Now().UnixNano()))
 		defer os.Remove(out)
-		// 预热待命优先：stdin 触发隐藏覆盖层立即显示（毫秒级）；失败回退冷启动。
+		// 预热待命优先：Stdin 触发隐藏覆盖层立即显示（毫秒级）；失败回退冷启动。
 		// 仅 Windows/macOS 启用（winit X11 对隐藏窗口 map 会 BadMatch，且
 		// Linux 原生 X11 覆盖层冷启动已够快，见 prewarmStandbys）。
 		// 注意：getWarm 槽位空时会现场孵化子进程，必须先判平台再调用，
@@ -400,8 +400,8 @@ func beginRegionSelect() {
 		}
 		if !got {
 			debugf("框选：冷启动覆盖层")
-			cmd := exec.Command(selfBin(), "-mode=overlay", "-out="+out)
-			if err := cmd.Run(); err != nil {
+			Cmd := exec.Command(selfBin(), "-mode=overlay", "-out="+out)
+			if err := Cmd.Run(); err != nil {
 				debugf("覆盖层进程退出: %v", err)
 			}
 			if data, err := os.ReadFile(out); err == nil {
@@ -414,7 +414,7 @@ func beginRegionSelect() {
 			return
 		}
 		debugf("region: 选区 %dx%d@(%d,%d)，开始抓屏", r.W, r.H, r.X, r.Y)
-		shot, err := eng().capture.ScreenRect(r.X, r.Y, r.W, r.H)
+		shot, err := eng().Capture.ScreenRect(r.X, r.Y, r.W, r.H)
 		if err != nil {
 			setStatusMsg("error", "区域抓屏失败: %v", err)
 			return
@@ -428,9 +428,9 @@ func beginRegionSelect() {
 // runOverlay 全屏框选覆盖层（GX 场景树版）。
 //
 // standby=false：一次性模式——窗口创建即显示，选完写结果退出。
-// standby=true ：预热待命模式——隐藏窗口创建后经 stdin 等 -standby 触发
+// standby=true ：预热待命模式——隐藏窗口创建后经 Stdin 等 -standby 触发
 // （JSON {"out":"..."}），收到即显示进入框选；选完写结果、隐藏窗口、
-// 回stdout一行 done 回到待命复用；stdin EOF 退出。
+// 回stdout一行 done 回到待命复用；Stdin EOF 退出。
 func runOverlay(outPath string, standby bool) {
 	bootStage("overlay-gx: begin")
 	sc, err := pin.NewCaptureService("").PrimaryScreen()
@@ -452,7 +452,7 @@ func runOverlay(outPath string, standby bool) {
 		os.Exit(1)
 	}
 	defer handle.Close()
-	win := handle.WindowOf(a).(*rb.Window)
+	Win := handle.WindowOf(a).(*rb.Window)
 
 	var x0, y0, x1, y1 int
 	var dragging bool
@@ -482,7 +482,7 @@ func runOverlay(outPath string, standby bool) {
 		armed = false
 		sessionOut = ""
 		if standby {
-			win.SetVisible(false)
+			Win.SetVisible(false)
 			fmt.Println("done")
 		} else {
 			_ = handle.Close()
@@ -531,7 +531,7 @@ func runOverlay(outPath string, standby bool) {
 	}()
 
 	if standby {
-		// 窗口真正创建（首次 pump 的 resumed）后向主进程报 ready，
+		// 窗口真正创建（首次 pump 的 resumed）后向主进程报 Ready，
 		// 之后主进程才触发会话（SetVisible 需要窗口句柄就绪）。
 		go func() {
 			for i := 0; i < 200; i++ {
@@ -544,7 +544,7 @@ func runOverlay(outPath string, standby bool) {
 			fmt.Fprintln(os.Stderr, "overlay standby 窗口创建超时")
 			os.Exit(1)
 		}()
-		// stdin 触发循环放后台 goroutine（主 goroutine 跑事件循环，
+		// Stdin 触发循环放后台 goroutine（主 goroutine 跑事件循环，
 		// 窗口在首次 pump 的 resumed 创建）；EOF（主进程退出）→ 关窗跟随退出。
 		go func() {
 			scLines := bufio.NewScanner(os.Stdin)
@@ -563,7 +563,7 @@ func runOverlay(outPath string, standby bool) {
 				setOvW(0)
 				setOvH(0)
 				bootStage("overlay-gx: session shown")
-				win.SetVisible(true)
+				Win.SetVisible(true)
 			}
 			_ = handle.Close()
 		}()
@@ -588,12 +588,12 @@ func updateOv(b pin.Rect, x0, y0, x1, y1 int) {
 
 func saveShotPNG(shot *pin.Shot) (string, error) {
 	e := eng()
-	p := filepath.Join(e.board.WorkDir(), fmt.Sprintf("pin_%d.png", time.Now().UnixNano()))
-	return e.capture.SavePNG(shot, p)
+	p := filepath.Join(e.Board.WorkDir(), fmt.Sprintf("pin_%d.png", time.Now().UnixNano()))
+	return e.Capture.SavePNG(shot, p)
 }
 
-func loadImageRGBA(path string) (*image.RGBA, error) {
-	data, err := os.ReadFile(path)
+func loadImageRGBA(Path string) (*image.RGBA, error) {
+	data, err := os.ReadFile(Path)
 	if err != nil {
 		return nil, err
 	}
@@ -604,18 +604,18 @@ func loadImageRGBA(path string) (*image.RGBA, error) {
 	return pin.ToRGBA(img), nil
 }
 
-// editorTrigger 预热标注编辑器的会话触发参数（stdin JSON 下发）。
+// editorTrigger 预热标注编辑器的会话触发参数（Stdin JSON 下发）。
 type editorTrigger struct {
-	Image   string `json:"image"`
-	Tool    string `json:"tool"`
-	Color   string `json:"color"`
-	Stroke  int    `json:"stroke"`
-	Fmt     int    `json:"fmt"`
-	Mosaic  int    `json:"mosaic"`
-	Blur    int    `json:"blur"`
-	OCRLang string `json:"ocrlang"`
-	EX      int    `json:"ex"`
-	EY      int    `json:"ey"`
+	pub Image   string `json:"image"`
+	pub Tool    string `json:"tool"`
+	pub Color   string `json:"color"`
+	pub Stroke  int    `json:"stroke"`
+	pub Fmt     int    `json:"fmt"`
+	pub Mosaic  int    `json:"mosaic"`
+	pub Blur    int    `json:"blur"`
+	pub OCRLang string `json:"ocrlang"`
+	pub EX      int    `json:"ex"`
+	pub EY      int    `json:"ey"`
 }
 
 func openEditorProcess(shot *pin.Shot, px, py int) {
@@ -640,27 +640,27 @@ func openEditorProcess(shot *pin.Shot, px, py int) {
 		}
 	}
 	debugf("编辑器：冷启动")
-	cmd := exec.Command(selfBin(), "-mode=editor", "-image="+p,
+	Cmd := exec.Command(selfBin(), "-mode=Editor", "-image="+p,
 		"-tool="+tool(), "-ocrlang="+ocrLang(),
 		"-color="+color(), "-stroke="+fmt.Sprint(stroke()),
 		"-mosaic="+fmt.Sprint(mosaic()), "-blur="+fmt.Sprint(blur()),
 		"-ex="+fmt.Sprint(px), "-ey="+fmt.Sprint(py))
-	startDetached(cmd)
+	startDetached(Cmd)
 	setStatusMsg("ok", "标注窗口已打开：拖拽绘制，Ctrl+Z 撤销，Esc 关闭")
 }
 
-func startDetached(cmd *exec.Cmd) {
+func startDetached(Cmd *exec.Cmd) {
 	if os.Getenv("PIN_DEBUG") != "" {
 		logFile, _ := os.OpenFile("/tmp/pin-child.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 		if logFile != nil {
-			cmd.Stdout, cmd.Stderr = logFile, logFile
+			Cmd.Stdout, Cmd.Stderr = logFile, logFile
 		}
 	}
-	if err := cmd.Start(); err != nil {
+	if err := Cmd.Start(); err != nil {
 		debugf("启动子进程失败: %v", err)
 		return
 	}
-	go func() { _ = cmd.Wait() }()
+	go func() { _ = Cmd.Wait() }()
 }
 
 func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaicSize, blurRadius, ex, ey int) {
@@ -734,7 +734,7 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 		os.Exit(1)
 	}
 	defer handle.Close()
-	win := handle.WindowOf(a).(*rb.Window)
+	Win := handle.WindowOf(a).(*rb.Window)
 	// WindowConfig 的 X/Y 在部分后端创建时不生效；创建初期 winit 还会重设默认位置，
 	// 所以这里重试定位直到 GetBounds 与目标一致（最多 ~1.5s）。
 	go func() {
@@ -802,13 +802,13 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 			}
 		}
 	}
-	editorRef.ed = ed
-	editorRef.geom = edGeom
-	editorRef.refresh = refresh
-	editorRef.save = save
-	editorRef.close = func() { _ = handle.Close() }
+	editorRef.Ed = ed
+	editorRef.Geom = edGeom
+	editorRef.Refresh = refresh
+	editorRef.Save = save
+	editorRef.Close = func() { _ = handle.Close() }
 	inputHit := rb.NewHitTranslator()
-	win.SetDispatcher(func(ev rb.InputEvent) {
+	Win.SetDispatcher(func(ev rb.InputEvent) {
 		root := a.Instance().Root()
 		if root == nil {
 			return
@@ -873,19 +873,19 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 							r.Min.Y = y - minFilter/2
 							r.Max.Y = y + minFilter/2
 						}
-						var kind int
+						var Kind int
 						var param float32
 						switch tool() {
 						case "mosaic":
-							kind, param = rb.FilterMosaic, float32(mosaicSize)
+							Kind, param = rb.FilterMosaic, float32(mosaicSize)
 						case "blur":
-							kind, param = rb.FilterBlur, float32(blurRadius)
+							Kind, param = rb.FilterBlur, float32(blurRadius)
 						default:
-							kind, param = rb.FilterSpotlight, 0.7
+							Kind, param = rb.FilterSpotlight, 0.7
 						}
 						// 滤镜是像素级效果，走主图位图预览（PreviewFilter 全帧副本 +
 						// 16ms 节流）；形状类则完全零编码。
-						if img := ed.PreviewFilter(r, kind, param); img != nil {
+						if img := ed.PreviewFilter(r, Kind, param); img != nil {
 							if u, ok := displaySrc(img); ok {
 								setEditorURI(u)
 								_ = a.DrawNow()
@@ -932,11 +932,11 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 
 // ---- 预热待命标注编辑器（standby 复用进程）----
 
-// runEditorStandby 预热待命编辑器子进程：隐藏窗口创建后 stdout 报 ready，
-// stdin 收 editorTrigger JSON 即加载图片、重设窗口几何并显示（毫秒级上屏）；
-// Esc/关闭按钮隐藏窗口回待命（stdout done），进程复用；stdin EOF 退出。
+// runEditorStandby 预热待命编辑器子进程：隐藏窗口创建后 stdout 报 Ready，
+// Stdin 收 editorTrigger JSON 即加载图片、重设窗口几何并显示（毫秒级上屏）；
+// Esc/关闭按钮隐藏窗口回待命（stdout done），进程复用；Stdin EOF 退出。
 func runEditorStandby() {
-	bootStage("editor-standby: begin")
+	bootStage("Editor-standby: begin")
 	handle := app.Use(rb.NewBackend())
 	a, err := handle.Render(func() any { return EditorCanvas(scene.Props{}) }, app.WindowConfig{
 		Title: "Pin 标注", Width: 800, Height: 600, Hidden: true,
@@ -946,12 +946,12 @@ func runEditorStandby() {
 		os.Exit(1)
 	}
 	defer handle.Close()
-	win := handle.WindowOf(a).(*rb.Window)
+	Win := handle.WindowOf(a).(*rb.Window)
 
-	// 会话状态：stdin goroutine 写（apply）、pump 线程读写（dispatcher），
-	// 跨线程访问一律走 mu 短临界区拷贝。
+	// 会话状态：Stdin goroutine 写（apply）、pump 线程读写（dispatcher），
+	// 跨线程访问一律走 Mu 短临界区拷贝。
 	var (
-		mu      sync.Mutex
+		Mu      sync.Mutex
 		ed      *pin.Editor
 		edGeomV editorGeom
 		iw, ih  int
@@ -965,7 +965,7 @@ func runEditorStandby() {
 	var lastPreviewAt time.Time
 
 	hideSession := func() {
-		win.SetVisible(false)
+		Win.SetVisible(false)
 		fmt.Println("done")
 	}
 
@@ -974,9 +974,9 @@ func runEditorStandby() {
 		if img == nil {
 			return "", false
 		}
-		mu.Lock()
+		Mu.Lock()
 		dw, dh := edGeomV.ImgW, edGeomV.ImgH
-		mu.Unlock()
+		Mu.Unlock()
 		if dw > 0 && dh > 0 && (dw != img.Bounds().Dx() || dh != img.Bounds().Dy()) {
 			img = displayResize(img, dw, dh)
 		}
@@ -1045,18 +1045,18 @@ func runEditorStandby() {
 		}
 
 		newEd := pin.NewEditor(img)
-		mu.Lock()
+		Mu.Lock()
 		ed, edGeomV, iw, ih, imgPath = newEd, g, iw2, ih2, t.Image
 		drawing, sx0, sy0, lastPX, lastPY = false, 0, 0, 0, 0
 		pts = nil
-		mu.Unlock()
+		Mu.Unlock()
 
-		editorRef.ed = newEd
-		editorRef.geom = g
-		editorRef.refresh = func() {
-			mu.Lock()
+		editorRef.Ed = newEd
+		editorRef.Geom = g
+		editorRef.Refresh = func() {
+			Mu.Lock()
 			e2 := ed
-			mu.Unlock()
+			Mu.Unlock()
 			if e2 == nil {
 				return
 			}
@@ -1067,10 +1067,10 @@ func runEditorStandby() {
 				}
 			}
 		}
-		editorRef.save = func() {
-			mu.Lock()
+		editorRef.Save = func() {
+			Mu.Lock()
 			e2, p2 := ed, imgPath
-			mu.Unlock()
+			Mu.Unlock()
 			if e2 == nil {
 				return
 			}
@@ -1080,24 +1080,24 @@ func runEditorStandby() {
 				}
 			}
 		}
-		editorRef.close = hideSession
+		editorRef.Close = hideSession
 		editorImagePath = t.Image // 工具条「保存/复制路径」动作使用
 
-		bootStage("editor-standby: session shown")
+		bootStage("Editor-standby: session shown")
 		// 先显示再改几何：隐藏窗口上 resize 在 X11 会触发异步 XError（winit
 		// flush 时 panic）；显示后 resize 是常规窗口路径。几何统一路由到
 		// 事件泵线程（winit X11 禁止外部线程调窗口操作）。
-		win.SetVisible(true)
-		win.Post(func() {
+		Win.SetVisible(true)
+		Win.Post(func() {
 			_ = platform.WindowCtl.SetSize(g.WinW, g.WinH)
 			_ = platform.WindowCtl.SetPosition(posX, posY)
 		})
 		_ = a.DrawNow()
 	}
 	refresh := func() {
-		mu.Lock()
+		Mu.Lock()
 		e2 := ed
-		mu.Unlock()
+		Mu.Unlock()
 		if e2 == nil {
 			return
 		}
@@ -1110,10 +1110,10 @@ func runEditorStandby() {
 	}
 
 	inputHit := rb.NewHitTranslator()
-	win.SetDispatcher(func(ev rb.InputEvent) {
-		mu.Lock()
+	Win.SetDispatcher(func(ev rb.InputEvent) {
+		Mu.Lock()
 		e2, g2, iw2, ih2, path2 := ed, edGeomV, iw, ih, imgPath
-		mu.Unlock()
+		Mu.Unlock()
 		// 尚未有会话（待命中）：忽略所有输入。
 		if e2 == nil {
 			return
@@ -1162,9 +1162,9 @@ func runEditorStandby() {
 				if absInt(x-lastPX)+absInt(y-lastPY) >= 3 && time.Since(lastPreviewAt) >= 16*time.Millisecond {
 					lastPX, lastPY = x, y
 					lastPreviewAt = time.Now()
-					mu.Lock()
+					Mu.Lock()
 					g := edGeomV
-					mu.Unlock()
+					Mu.Unlock()
 					sx := float64(g.ImgW) / float64(maxInt(1, iw))
 					sy := float64(g.ImgH) / float64(maxInt(1, ih))
 					switch {
@@ -1180,18 +1180,18 @@ func runEditorStandby() {
 							r.Min.Y = y - minFilter/2
 							r.Max.Y = y + minFilter/2
 						}
-						var kind int
+						var Kind int
 						var param float32
 						switch tool() {
 						case "mosaic":
-							kind, param = rb.FilterMosaic, float32(mosaic())
+							Kind, param = rb.FilterMosaic, float32(mosaic())
 						case "blur":
-							kind, param = rb.FilterBlur, float32(blur())
+							Kind, param = rb.FilterBlur, float32(blur())
 						default:
-							kind, param = rb.FilterSpotlight, 0.7
+							Kind, param = rb.FilterSpotlight, 0.7
 						}
 						// 滤镜是像素级效果，走主图位图预览（PreviewFilter + 16ms 节流）。
-						if img := e2.PreviewFilter(r, kind, param); img != nil {
+						if img := e2.PreviewFilter(r, Kind, param); img != nil {
 							if u, ok := displaySrc(img); ok {
 								setEditorURI(u)
 								_ = a.DrawNow()
@@ -1241,7 +1241,7 @@ func runEditorStandby() {
 		}
 	})
 
-	// ready 探测：窗口真正创建（首次 pump resumed）后向主进程报就绪。
+	// Ready 探测：窗口真正创建（首次 pump resumed）后向主进程报就绪。
 	go func() {
 		for i := 0; i < 200; i++ {
 			time.Sleep(25 * time.Millisecond)
@@ -1254,7 +1254,7 @@ func runEditorStandby() {
 		os.Exit(1)
 	}()
 
-	// stdin 触发循环放后台 goroutine（主 goroutine 跑事件循环）；
+	// Stdin 触发循环放后台 goroutine（主 goroutine 跑事件循环）；
 	// EOF（主进程退出）→ 关窗跟随退出。
 	go func() {
 		scLines := bufio.NewScanner(os.Stdin)
@@ -1329,14 +1329,14 @@ func commitStroke(ed *pin.Editor, t, clr string, sw float64, fmtColor, mosaicSiz
 			r.Min.Y = y1 - minFilter/2
 			r.Max.Y = y1 + minFilter/2
 		}
-		kind, param := rb.FilterMosaic, float32(mosaicSize)
+		Kind, param := rb.FilterMosaic, float32(mosaicSize)
 		if t == "blur" {
-			kind, param = rb.FilterBlur, float32(blurRadius)
+			Kind, param = rb.FilterBlur, float32(blurRadius)
 		} else if t == "spotlight" {
-			kind, param = rb.FilterSpotlight, 0.7
+			Kind, param = rb.FilterSpotlight, 0.7
 		}
-		if err := ed.ApplyFilter(r, kind, param); err != nil {
-			debugf("editor ApplyFilter(%v, kind=%d, param=%v) 失败: %v", r, kind, param, err)
+		if err := ed.ApplyFilter(r, Kind, param); err != nil {
+			debugf("editor ApplyFilter(%v, Kind=%d, param=%v) 失败: %v", r, Kind, param, err)
 			setStatusMsg("error", "滤镜失败: %v", err)
 		} else {
 			debugf("editor ApplyFilter ok rect=%v", r)
@@ -1377,21 +1377,21 @@ func pinShot(shot *pin.Shot) {
 	}
 	debugf("pin: 贴图 PNG 落盘完成，spawn 子进程")
 	w, h := shot.Image.Bounds().Dx(), shot.Image.Bounds().Dy()
-	sc, err := e.capture.PrimaryScreen()
+	sc, err := e.Capture.PrimaryScreen()
 	x, y := 80, 80
 	if err == nil {
-		x = sc.Bounds.X + 40 + 24*(len(e.pinWins)%6)
-		y = sc.Bounds.Y + 40 + 24*(len(e.pinWins)%6)
+		x = sc.Bounds.X + 40 + 24*(len(e.PinWins)%6)
+		y = sc.Bounds.Y + 40 + 24*(len(e.PinWins)%6)
 	}
-	item := e.board.Add(pin.PinItem{
+	item := e.Board.Add(pin.PinItem{
 		Title: shot.Title, PNGPath: p, X: x, Y: y, Width: w, Height: h,
 		Opacity: 0.96, AlwaysOnTop: true, Passthrough: true, Source: shot.Source,
 	})
-	e.pinWins[item.ID] = true
-	cmd := exec.Command(selfBin(), "-mode=pin", "-image="+p,
+	e.PinWins[item.ID] = true
+	Cmd := exec.Command(selfBin(), "-mode=pin", "-image="+p,
 		"-x="+strconv.Itoa(x), "-y="+strconv.Itoa(y),
 		"-w="+strconv.Itoa(w), "-h="+strconv.Itoa(h), "-id="+item.ID)
-	startDetached(cmd)
+	startDetached(Cmd)
 	syncLists()
 	setStatusMsg("ok", "已贴图 %d×%d", w, h)
 }
@@ -1403,7 +1403,7 @@ func runPinWindow(imagePath, id string, x, y, w, h int) {
 		fmt.Fprintln(os.Stderr, "贴图读取失败:", err)
 		os.Exit(1)
 	}
-	bootStage("pin-win: image dataURI ready")
+	bootStage("pin-win: image dataURI Ready")
 	handle := app.Use(rb.NewBackend())
 	a, err := handle.Render(func() any { return PinCanvas(scene.Props{"uri": uri}) }, app.WindowConfig{
 		Title: "Pin 贴图", Width: w, Height: h, X: x, Y: y,
@@ -1416,14 +1416,14 @@ func runPinWindow(imagePath, id string, x, y, w, h int) {
 		os.Exit(1)
 	}
 	defer handle.Close()
-	win := handle.WindowOf(a).(*rb.Window)
+	Win := handle.WindowOf(a).(*rb.Window)
 	go func() {
 		time.Sleep(120 * time.Millisecond)
-		_ = win.SetMousePassthroughMode(rb.PassthroughRegion)
+		_ = Win.SetMousePassthroughMode(rb.PassthroughRegion)
 	}()
 	var dragging bool
 	var dx, dy, bx, by int
-	win.SetDispatcher(func(ev rb.InputEvent) {
+	Win.SetDispatcher(func(ev rb.InputEvent) {
 		switch ev.Kind {
 		case "pointer_down":
 			px, py, _, _, err := platform.WindowCtl.GetBounds()
@@ -1431,7 +1431,7 @@ func runPinWindow(imagePath, id string, x, y, w, h int) {
 				return
 			}
 			dragging, dx, dy, bx, by = true, int(ev.X), int(ev.Y), px, py
-			_ = win.SetMousePassthroughMode(rb.PassthroughOff)
+			_ = Win.SetMousePassthroughMode(rb.PassthroughOff)
 		case "pointer_move":
 			if dragging {
 				_ = platform.WindowCtl.SetPosition(bx+int(ev.X)-dx, by+int(ev.Y)-dy)
@@ -1439,15 +1439,15 @@ func runPinWindow(imagePath, id string, x, y, w, h int) {
 		case "pointer_up":
 			if dragging {
 				dragging = false
-				_ = win.SetMousePassthroughMode(rb.PassthroughRegion)
+				_ = Win.SetMousePassthroughMode(rb.PassthroughRegion)
 			}
 		}
 	})
 	_ = handle.Run()
 }
 
-func dataURIFromFile(path string) (string, error) {
-	data, err := os.ReadFile(path)
+func dataURIFromFile(Path string) (string, error) {
+	data, err := os.ReadFile(Path)
 	if err != nil {
 		return "", err
 	}

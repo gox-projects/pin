@@ -1,3 +1,6 @@
+// gx:allow no-raw-signal-api —— 本文件是 Go↔GX 桥接层，需经 runtime signal API
+// 创建 sig 对应的信号，属有意使用。
+
 package main
 
 // bridge.go —— Pin 的 Go 侧装配与 GX 桥接。
@@ -32,26 +35,26 @@ import (
 
 // ---- GX 侧列表项类型 ----
 
-type ShotInfo struct {
-	ID     string
-	Source string
-	Width  int
-	Height int
-	Time   string
+pub type ShotInfo struct {
+	pub ID     string
+	pub Source string
+	pub Width  int
+	pub Height int
+	pub Time   string
 }
 
-type PinInfo struct {
-	ID     string
-	Title  string
-	Z      int
-	Width  int
-	Height int
+pub type PinInfo struct {
+	pub ID     string
+	pub Title  string
+	pub Z      int
+	pub Width  int
+	pub Height int
 }
 
-type OCRLineView struct {
-	ID   string
-	Text string
-	Conf string
+pub type OCRLineView struct {
+	pub ID   string
+	pub Text string
+	pub Conf string
 }
 
 // ---- signal setter（GX sig 生成同名函数：读 foo()，写 foo(v)）----
@@ -124,9 +127,9 @@ func PickStr[T any](cond bool, a, b T) T {
 }
 
 // QrInput 是二维码内容输入框（手写 Go 装配，避免 GX 复合字面量边界）。
-func QrInput() *scene.Instance {
+pub func QrInput() *scene.Instance {
 	return widgets.Input(widgets.InputProps{
-		Id:          signal.New("pin-qr-input"),
+		Id:          signal.New("pin-qr-Input"),
 		Value:       signal.Computed(func() string { return qrInput() }),
 		Placeholder: signal.New("输入二维码内容…"),
 		Width:       signal.New("100%"),
@@ -137,9 +140,9 @@ func QrInput() *scene.Instance {
 }
 
 // OCRMaskInput 是敏感词输入框（逗号/空格分隔）。
-func OCRMaskInput() *scene.Instance {
+pub func OCRMaskInput() *scene.Instance {
 	return widgets.Input(widgets.InputProps{
-		Id:          signal.New("pin-ocr-mask-input"),
+		Id:          signal.New("pin-ocr-mask-Input"),
 		Value:       signal.Computed(func() string { return ocrMaskWords() }),
 		Placeholder: signal.New("敏感词，逗号分隔…"),
 		Width:       signal.New("100%"),
@@ -165,24 +168,24 @@ func ocrPeek(ed *pin.Editor, lang string) (pin.OCRResult, bool) {
 }
 
 type pinEngine struct {
-	capture  *pin.CaptureService
-	board    *pin.Board
-	input    *pin.InputService
-	editor   *pin.Editor
-	recorder *pin.Recorder
+	pub Capture  *pin.CaptureService
+	pub Board    *pin.Board
+	pub Input    *pin.InputService
+	pub Editor   *pin.Editor
+	pub Recorder *pin.Recorder
 
-	host    *app.Handle
-	main    *app.App
-	win     *rb.Window
-	pinWins map[string]bool
+	pub Host    *app.Handle
+	pub Main    *app.App
+	pub Win     *rb.Window
+	pub PinWins map[string]bool
 }
 
 func newEngine() *pinEngine {
 	return &pinEngine{
-		capture: pin.NewCaptureService(""),
-		board:   pin.NewBoard("", ""),
-		input:   pin.NewInputService(),
-		pinWins: make(map[string]bool),
+		Capture: pin.NewCaptureService(""),
+		Board:   pin.NewBoard("", ""),
+		Input:   pin.NewInputService(),
+		PinWins: make(map[string]bool),
 	}
 }
 
@@ -193,10 +196,10 @@ func eng() *pinEngine {
 	return engine
 }
 
-func setStatusMsg(kind, format string, args ...any) {
+func setStatusMsg(Kind, format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
 	setStatus(msg)
-	setStatusKind(kind)
+	setStatusKind(Kind)
 }
 
 func rgbaToDataURI(img *image.RGBA) (string, error) {
@@ -214,7 +217,7 @@ func displayResize(src *image.RGBA, dw, dh int) *image.RGBA {
 
 // syncLists 把引擎中的历史/贴图列表同步到 GX 信号。
 func syncLists() {
-	shots := eng().capture.History()
+	shots := eng().Capture.History()
 	infos := make([]ShotInfo, 0, len(shots))
 	for _, s := range shots {
 		infos = append(infos, ShotInfo{
@@ -231,9 +234,9 @@ func syncLists() {
 	}
 	setHistory(infos)
 
-	items := eng().board.List()
-	pinfos := make([]PinInfo, 0, len(items))
-	for _, it := range items {
+	Items := eng().Board.List()
+	pinfos := make([]PinInfo, 0, len(Items))
+	for _, it := range Items {
 		pinfos = append(pinfos, PinInfo{
 			ID: it.ID, Title: it.Title, Z: it.Z, Width: it.Width, Height: it.Height,
 		})
@@ -251,7 +254,7 @@ func loadShot(shot *pin.Shot) {
 		return
 	}
 	e := eng()
-	e.editor = pin.NewEditor(shot.Image)
+	e.Editor = pin.NewEditor(shot.Image)
 	uri, err := rgbaToDataURI(shot.Image)
 	if err == nil {
 		setShotURI(uri)
@@ -275,14 +278,14 @@ func loadShot(shot *pin.Shot) {
 }
 
 // RefreshColor 按当前取色格式刷新取色显示（取当前工作图中心点）。
-func RefreshColor() {
+pub func RefreshColor() {
 	e := eng()
-	if e.editor == nil || e.editor.Result() == nil {
+	if e.Editor == nil || e.Editor.Result() == nil {
 		return
 	}
-	img := e.editor.Result()
+	img := e.Editor.Result()
 	x, y := img.Bounds().Dx()/2, img.Bounds().Dy()/2
-	hex, err := e.editor.ColorAt(x, y, rb.ColorHex)
+	hex, err := e.Editor.ColorAt(x, y, rb.ColorHex)
 	if err != nil {
 		return
 	}
@@ -304,8 +307,8 @@ func RefreshColor() {
 }
 
 // RestoreHistory 按 ID 从历史恢复截图到编辑器。
-func RestoreHistory(id string) {
-	for _, s := range eng().capture.History() {
+pub func RestoreHistory(id string) {
+	for _, s := range eng().Capture.History() {
 		if s.ID == id {
 			loadShot(s)
 			return
@@ -316,30 +319,30 @@ func RestoreHistory(id string) {
 // refreshMainPreview 把当前编辑器结果同步到主窗口预览。
 func refreshMainPreview() {
 	e := eng()
-	if e.editor == nil || e.editor.Result() == nil {
+	if e.Editor == nil || e.Editor.Result() == nil {
 		return
 	}
-	uri, err := rgbaToDataURI(e.editor.Result())
+	uri, err := rgbaToDataURI(e.Editor.Result())
 	if err == nil {
 		setShotURI(uri)
-		if e.main != nil {
-			_ = e.main.DrawNow()
+		if e.Main != nil {
+			_ = e.Main.DrawNow()
 		}
 	}
 }
 
 // BringPinFront 置顶指定贴图（更新 Z 序，贴图窗口本身已置顶）。
-func BringPinFront(id string) {
+pub func BringPinFront(id string) {
 	e := eng()
-	_ = e.board.BringToFront(id)
+	_ = e.Board.BringToFront(id)
 	syncLists()
 }
 
 // ---- 动作派发 ----
 
-func RunAction(act string) { DoAction(act) }
+pub func RunAction(act string) { DoAction(act) }
 
-func DoAction(act string) {
+pub func DoAction(act string) {
 	if os.Getenv("PIN_DEBUG") != "" {
 		fmt.Println("[pin] action:", act)
 	}
@@ -350,14 +353,14 @@ func DoAction(act string) {
 	case "shot_window":
 		shotWindowUnderCursor()
 	case "shot_full":
-		if shot, err := e.capture.FullScreen(); err == nil {
+		if shot, err := e.Capture.FullScreen(); err == nil {
 			loadShot(shot)
 			openEditorProcess(shot, -1, -1)
 		} else {
 			setStatusMsg("error", "全屏截图失败: %v", err)
 		}
 	case "shot_clipboard":
-		if shot, err := e.capture.ClipboardShot(); err == nil {
+		if shot, err := e.Capture.ClipboardShot(); err == nil {
 			loadShot(shot)
 			pinShot(shot)
 		} else {
@@ -374,41 +377,41 @@ func DoAction(act string) {
 		setColor(colors[act])
 		setStatusMsg("idle", "标注颜色 %s", color())
 	case "save_png":
-		if e.editor == nil || e.editor.Result() == nil {
+		if e.Editor == nil || e.Editor.Result() == nil {
 			setStatusMsg("error", "没有可保存的图像")
 			return
 		}
-		p, err := e.capture.SavePNG(&pin.Shot{Image: e.editor.Result()}, "")
+		p, err := e.Capture.SavePNG(&pin.Shot{Image: e.Editor.Result()}, "")
 		if err != nil {
 			setStatusMsg("error", "保存失败: %v", err)
 		} else {
 			setStatusMsg("ok", "已保存 %s", p)
 		}
 	case "copy_clip":
-		if e.editor == nil || e.editor.Result() == nil {
+		if e.Editor == nil || e.Editor.Result() == nil {
 			setStatusMsg("error", "没有可复制的图像")
 			return
 		}
-		if err := pin.CopyImageToClipboard(e.editor.Result()); err != nil {
+		if err := pin.CopyImageToClipboard(e.Editor.Result()); err != nil {
 			setStatusMsg("error", "复制失败: %v", err)
 		} else {
 			setStatusMsg("ok", "已复制图片到剪贴板")
 		}
 	case "pin_desktop":
-		if e.editor == nil || e.editor.Result() == nil {
+		if e.Editor == nil || e.Editor.Result() == nil {
 			setStatusMsg("error", "没有可贴图的图像")
 			return
 		}
-		pinShot(&pin.Shot{Image: e.editor.Result(), Source: "editor"})
+		pinShot(&pin.Shot{Image: e.Editor.Result(), Source: "editor"})
 	case "undo":
-		if e.editor != nil && e.editor.Undo() {
+		if e.Editor != nil && e.Editor.Undo() {
 			refreshMainPreview()
 			setStatusMsg("ok", "已撤销")
 		} else {
 			setStatusMsg("idle", "无可撤销操作")
 		}
 	case "redo":
-		if e.editor != nil && e.editor.Redo() {
+		if e.Editor != nil && e.Editor.Redo() {
 			refreshMainPreview()
 			setStatusMsg("ok", "已重做")
 		} else {
@@ -441,10 +444,10 @@ func DoAction(act string) {
 
 func currentImage() (*pin.Editor, error) {
 	e := eng()
-	if e.editor == nil || e.editor.Result() == nil {
+	if e.Editor == nil || e.Editor.Result() == nil {
 		return nil, fmt.Errorf("请先截图再识别")
 	}
-	return e.editor, nil
+	return e.Editor, nil
 }
 
 func applyOCRResult(res pin.OCRResult) {
@@ -622,11 +625,11 @@ func shotWindowUnderCursor() {
 	e := eng()
 	x, y := cursorPos()
 	debugf("F2 cursor=(%d,%d)", x, y)
-	w, found, err := e.capture.WindowByPoint(x, y)
+	w, found, err := e.Capture.WindowByPoint(x, y)
 	debugf("F2 pick window id=%s title=%q rect=%d,%d %dx%d found=%v err=%v", w.ID, w.Title, w.X, w.Y, w.Width, w.Height, found, err)
 	if err == nil && found {
 		if id, perr := parseUint64(w.ID); perr == nil {
-			if shot, serr := e.capture.WindowShot(id); serr == nil {
+			if shot, serr := e.Capture.WindowShot(id); serr == nil {
 				loadShot(shot)
 				openEditorProcess(shot, w.X, w.Y)
 				return
@@ -634,10 +637,10 @@ func shotWindowUnderCursor() {
 		}
 	}
 	// 兜底：抓面积最大的可见窗口
-	ws, err := e.capture.Windows()
+	ws, err := e.Capture.Windows()
 	if err == nil && len(ws) > 0 {
 		if id, perr := parseUint64(ws[0].ID); perr == nil {
-			if shot, serr := e.capture.WindowShot(id); serr == nil {
+			if shot, serr := e.Capture.WindowShot(id); serr == nil {
 				loadShot(shot)
 				openEditorProcess(shot, ws[0].X, ws[0].Y)
 				return
@@ -663,11 +666,11 @@ func parseUint64(s string) (uint64, error) {
 
 func scanQR() {
 	e := eng()
-	if e.editor == nil || e.editor.Result() == nil {
+	if e.Editor == nil || e.Editor.Result() == nil {
 		setStatusMsg("error", "请先截图再识别二维码")
 		return
 	}
-	codes, err := pin.ScanBarcodes(e.editor.Result())
+	codes, err := pin.ScanBarcodes(e.Editor.Result())
 	if err != nil {
 		setStatusMsg("error", "二维码识别失败: %v", err)
 		return
@@ -713,9 +716,9 @@ func generateQR() {
 
 func toggleRecord() {
 	e := eng()
-	if e.recorder != nil && e.recorder.Running() {
-		out, err := e.recorder.Stop()
-		e.recorder = nil
+	if e.Recorder != nil && e.Recorder.Running() {
+		out, err := e.Recorder.Stop()
+		e.Recorder = nil
 		setRecording(false)
 		if err != nil {
 			setStatusMsg("error", "录屏停止失败: %v", err)
@@ -725,20 +728,20 @@ func toggleRecord() {
 		}
 		return
 	}
-	sc, err := e.capture.PrimaryScreen()
+	sc, err := e.Capture.PrimaryScreen()
 	if err != nil {
 		setStatusMsg("error", "无显示器，无法录屏: %v", err)
 		return
 	}
 	b := sc.Bounds
 	out := pin.DefaultRecordOutput("", pin.RecordFormat(recFormat()))
-	cfg := pin.RecordConfig{
+	Cfg := pin.RecordConfig{
 		Rect:   image.Rect(b.X, b.Y, b.X+b.Width, b.Y+b.Height),
 		FPS:    recFPS(),
 		Format: pin.RecordFormat(recFormat()),
 		Output: out,
 	}
-	r, err := pin.NewRecorder(cfg)
+	r, err := pin.NewRecorder(Cfg)
 	if err != nil {
 		setStatusMsg("error", "无法启动录屏: %v", err)
 		return
@@ -747,7 +750,7 @@ func toggleRecord() {
 		setStatusMsg("error", "录屏启动失败: %v", err)
 		return
 	}
-	e.recorder = r
+	e.Recorder = r
 	setRecording(true)
 	setRecPath("")
 	setStatusMsg("ok", "开始录制 %s（按 F5 停止）", recFormat())
@@ -783,12 +786,12 @@ func runSelfTest() error {
 	rb.RegisterPlatform()
 	e := newEngine()
 	engine = e
-	sc, err := e.capture.Screens()
+	sc, err := e.Capture.Screens()
 	if err != nil || len(sc) == 0 {
 		return fmt.Errorf("屏幕枚举失败: %v", err)
 	}
 	fmt.Printf("screens=%d\n", len(sc))
-	shot, err := e.capture.FullScreen()
+	shot, err := e.Capture.FullScreen()
 	if err != nil {
 		return fmt.Errorf("全屏抓屏失败: %v", err)
 	}
@@ -825,7 +828,7 @@ func runSelfTest() error {
 	if !ed.Undo() || !ed.Redo() {
 		return fmt.Errorf("撤销/重做失败")
 	}
-	fmt.Println("annotations+filters+undo+redo=ok")
+	fmt.Println("annotations+Filters+undo+redo=ok")
 
 	// 二维码生成 + 识别
 	qr, err := pin.GenerateQRCode("https://github.com/gox-projects/pin", 256)
@@ -847,7 +850,7 @@ func runSelfTest() error {
 		return fmt.Errorf("贴图对齐失败: %d,%d %v", ax, ay, err)
 	}
 	b.Clear()
-	fmt.Println("board+align=ok")
+	fmt.Println("Board+align=ok")
 
 	// 录屏编码（MP4/GIF/WebP，用生成帧）
 	frames := []*image.RGBA{qr}
@@ -864,11 +867,11 @@ func runSelfTest() error {
 	return nil
 }
 
-// Launch 是 GX main 的入口。
-func Launch(build func() any) {
+// Launch 是 GX Main 的入口。
+pub func Launch(build func() any) {
 	bootStage("launch: begin")
-	mode := flag.String("mode", "main", "运行模式：main(常驻工具条) / settings / overlay / editor / pin")
-	standby := flag.Bool("standby", false, "预热待命模式：隐藏窗口创建后经 stdin 等触发（见 warm.go）")
+	mode := flag.String("mode", "main", "运行模式：Main(常驻工具条) / settings / overlay / Editor / pin")
+	standby := flag.Bool("standby", false, "预热待命模式：隐藏窗口创建后经 Stdin 等触发（见 warm.go）")
 	offscreen := flag.Bool("offscreen", false, "离屏渲染真实场景树并输出截图")
 	outDir := flag.String("out", ".", "离屏输出目录或框选结果路径")
 	selfTest := flag.Bool("selftest", false, "在真实显示服务下逐项验证引擎能力")
