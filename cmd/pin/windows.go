@@ -371,7 +371,7 @@ func beginRegionSelect() {
 			return
 		}
 		loadShot(shot)
-		openEditorProcess(shot)
+		openEditorProcess(shot, r.X, r.Y)
 	}()
 }
 
@@ -473,7 +473,7 @@ func loadImageRGBA(path string) (*image.RGBA, error) {
 	return pin.ToRGBA(img), nil
 }
 
-func openEditorProcess(shot *pin.Shot) {
+func openEditorProcess(shot *pin.Shot, px, py int) {
 	p, err := saveShotPNG(shot)
 	if err != nil {
 		setStatusMsg("error", "保存截图失败: %v", err)
@@ -482,7 +482,8 @@ func openEditorProcess(shot *pin.Shot) {
 	cmd := exec.Command(selfBin(), "-mode=editor", "-image="+p,
 		"-tool="+tool(), "-ocrlang="+ocrLang(),
 		"-color="+color(), "-stroke="+fmt.Sprint(stroke()),
-		"-mosaic="+fmt.Sprint(mosaic()), "-blur="+fmt.Sprint(blur()))
+		"-mosaic="+fmt.Sprint(mosaic()), "-blur="+fmt.Sprint(blur()),
+		"-ex="+fmt.Sprint(px), "-ey="+fmt.Sprint(py))
 	startDetached(cmd)
 	setStatusMsg("ok", "标注窗口已打开：拖拽绘制，Ctrl+Z 撤销，Esc 关闭")
 }
@@ -495,7 +496,7 @@ func startDetached(cmd *exec.Cmd) {
 	go func() { _ = cmd.Wait() }()
 }
 
-func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaicSize, blurRadius int) {
+func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaicSize, blurRadius, ex, ey int) {
 	img, err := loadImageRGBA(imagePath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "读取图像失败:", err)
@@ -536,10 +537,20 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 	}
 	publishEditorBar(geom)
 
+	// 窗口位置：框选/窗口截图传来了来源坐标 → 编辑器贴着原图位置打开（PixPin 式）；
+	// 全屏截图等没有明确位置 → 在屏幕内居中。
+	posX, posY := 0, 0
+	if ex >= 0 && ey >= 0 {
+		posX, posY = ex-geom.ImgX, ey-geom.ImgY
+	} else if err == nil {
+		posX = sc.Bounds.X + maxInt(0, (sc.Bounds.Width-geom.WinW)/2)
+		posY = sc.Bounds.Y + maxInt(0, (sc.Bounds.Height-geom.WinH)/2)
+	}
+
 	handle := app.Use(rb.NewBackend())
 	a, err := handle.Render(func() any { return EditorCanvas(scene.Props{}) }, app.WindowConfig{
 		Title: fmt.Sprintf("Pin 标注 · %d×%d（拖拽绘制 / Ctrl+Z 撤销 / Ctrl+S 保存 / Esc 关闭）", iw, ih),
-		Width: geom.WinW, Height: geom.WinH,
+		Width: geom.WinW, Height: geom.WinH, X: posX, Y: posY,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "标注窗口创建失败:", err)
@@ -547,6 +558,23 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 	}
 	defer handle.Close()
 	win := handle.WindowOf(a).(*rb.Window)
+	// WindowConfig 的 X/Y 在部分后端创建时不生效；创建初期 winit 还会重设默认位置，
+	// 所以这里重试定位直到 GetBounds 与目标一致（最多 ~1.5s）。
+	go func() {
+		for i := 0; i < 30; i++ {
+			time.Sleep(50 * time.Millisecond)
+			bx, by, _, _, err := platform.WindowCtl.GetBounds()
+			if err != nil {
+				continue
+			}
+			if bx == posX && by == posY {
+				return
+			}
+			if serr := platform.WindowCtl.SetPosition(posX, posY); serr != nil {
+				debugf("editor SetPosition(%d,%d) 失败: %v", posX, posY, serr)
+			}
+		}
+	}()
 
 	var drawing bool
 	var sx0, sy0 int

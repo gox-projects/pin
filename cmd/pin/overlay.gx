@@ -55,7 +55,7 @@ pub func BarCell(props scene.Props) *scene.Instance {
         </div>
     }
     return <div position="absolute" left={fmt.sprint(it.X)} top="0" width={fmt.sprint(it.W)} height={fmt.sprint(barH)} gx-role="button" cursor="pointer" onClick={() => barAct(it.ID)} bg={PickStr(active, cAccentDim, "#00000000")} border={PickStr(active, cAccent, "#00000000")} border-width="1" border-radius="7" corner-style={cornerStyle} flex-direction="column" align-items="center" justify-content="center">
-        <span color={PickStr(active, "#ffffff", cText2)} font-size="12" weight={PickStr(active, "bold", "normal")}>{it.Label}</span>
+        <SvgIcon src={it.Icon} size="17" color={PickStr(active, "#ffffff", "#c9c9cf")} stroke-width="1.9"/>
     </div>
 }
 

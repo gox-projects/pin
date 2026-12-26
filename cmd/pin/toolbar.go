@@ -3,7 +3,9 @@ package main
 // toolbar.go —— PixPin 式常驻桌面小工具条。
 //
 // 主进程不再渲染整页设置面板，而是一个置顶、无边框的小工具条胶囊：
-//   截(F1 框选) 窗(F2 窗口截图) 贴(剪贴板贴图) 文(F7 OCR) 录(F5 录屏) 色(F4 取色) 设(打开设置窗)
+//   shot(F1 框选) win(F2 窗口截图) clip(剪贴板贴图) ocr(F7 OCR)
+//   rec(F5 录屏) pick(F4 取色) cfg(打开设置窗)
+// 按钮全部为内嵌线性图标（tools/gen_icons.py 生成）。
 // 几何由 Go 单一来源计算（tbItemsList），sig 下发给 GX 渲染，Go 侧命中测试共用同一份数据，
 // 渲染与命中不可能错位。设置/历史等完整面板拆到 -mode=settings 子进程。
 
@@ -18,31 +20,31 @@ import (
 // ---- 工具条几何常量（GX 与命中测试共用）----
 
 const (
-	tbBtn   = 40 // 按钮边长
-	tbGap   = 6  // 按钮间距
-	tbPad   = 12 // 条内左右留白
-	tbBarH  = 58 // 窗口高
-	tbBtnY  = 9  // 按钮纵向起点（(58-40)/2）
+	tbBtn  = 40 // 按钮边长
+	tbGap  = 6  // 按钮间距
+	tbPad  = 12 // 条内左右留白
+	tbBarH = 58 // 窗口高
+	tbBtnY = 9  // 按钮纵向起点（(58-40)/2）
 )
 
 // TbItem 工具条按钮。
 type TbItem struct {
-	ID    string
-	Label string
-	X     int // 条内偏移（Go 计算，渲染与命中共用）
-	W     int
+	ID   string
+	Icon string // 24×24 网格 SVG 文本（矢量，经 widgets.icon 绘制）
+	X    int    // 条内偏移（Go 计算，渲染与命中共用）
+	W    int
 }
 
 // tbItemsList 计算条目布局，返回条宽与条目。
 func tbItemsList() (int, []TbItem) {
-	ids := []struct{ id, label string }{
-		{"shot", "截"}, {"win", "窗"}, {"clip", "贴"}, {"ocr", "文"},
-		{"rec", "录"}, {"pick", "色"}, {"cfg", "设"},
+	ids := []struct{ id, icon string }{
+		{"shot", "shot"}, {"win", "win"}, {"clip", "clip"}, {"ocr", "ocr"},
+		{"rec", "rec"}, {"pick", "pick"}, {"cfg", "cfg"},
 	}
 	x := tbPad
 	items := make([]TbItem, 0, len(ids))
 	for _, it := range ids {
-		items = append(items, TbItem{ID: it.id, Label: it.label, X: x, W: tbBtn})
+		items = append(items, TbItem{ID: it.id, Icon: iconSVG(it.icon), X: x, W: tbBtn})
 		x += tbBtn + tbGap
 	}
 	return x - tbGap + tbPad, items

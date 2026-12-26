@@ -6,6 +6,16 @@ import (
     "fmt"
 )
 
+// SvgIcon 矢量图标组件：src 为 24×24 网格 SVG 文本，host 层解析成
+// canvas 矢量指令绘制（icons_gen.go 提供 Go 实现），放大缩小不失真、零位图。
+pub func SvgIcon(props scene.Props) *scene.Instance {
+    let src = scene.get[string](props, "src")()
+    let size = scene.get[string](props, "size")()
+    let color = scene.get[string](props, "color")()
+    let sw = scene.get[string](props, "stroke-width")()
+    return svgIconNode(src, size, color, sw)
+}
+
 pub func SectionLabel(props scene.Props) *scene.Instance {
     let text = scene.get[string](props, "text")()
     return <span color={cText2} font-size="11" weight="bold" letter-spacing="0.6">{text}</span>

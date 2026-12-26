@@ -346,7 +346,7 @@ func DoAction(act string) {
 	case "shot_full":
 		if shot, err := e.capture.FullScreen(); err == nil {
 			loadShot(shot)
-			openEditorProcess(shot)
+			openEditorProcess(shot, -1, -1)
 		} else {
 			setStatusMsg("error", "全屏截图失败: %v", err)
 		}
@@ -622,7 +622,7 @@ func shotWindowUnderCursor() {
 		if id, perr := parseUint64(w.ID); perr == nil {
 			if shot, serr := e.capture.WindowShot(id); serr == nil {
 				loadShot(shot)
-				openEditorProcess(shot)
+				openEditorProcess(shot, w.X, w.Y)
 				return
 			}
 		}
@@ -633,7 +633,7 @@ func shotWindowUnderCursor() {
 		if id, perr := parseUint64(ws[0].ID); perr == nil {
 			if shot, serr := e.capture.WindowShot(id); serr == nil {
 				loadShot(shot)
-				openEditorProcess(shot)
+				openEditorProcess(shot, ws[0].X, ws[0].Y)
 				return
 			}
 		}
@@ -877,6 +877,8 @@ func Launch(build func() any) {
 	mosaicSize := flag.Int("mosaic", 0, "editor 马赛克块大小")
 	blurSize := flag.Int("blur", 0, "editor 模糊半径")
 	ocrLangFlag := flag.String("ocrlang", "", "editor OCR 语言：mixed / zh / en")
+	editX := flag.Int("ex", -1, "editor 窗口 X（选区/窗口来源位置；-1 屏幕居中）")
+	editY := flag.Int("ey", -1, "editor 窗口 Y")
 	flag.Parse()
 
 	if *selfTest {
@@ -910,7 +912,7 @@ func Launch(build func() any) {
 		if s <= 0 { s = stroke() }
 		if m <= 0 { m = mosaic() }
 		if b <= 0 { b = blur() }
-		runEditor(*imagePath, t, c, *ocrLangFlag, s, f, m, b)
+		runEditor(*imagePath, t, c, *ocrLangFlag, s, f, m, b, *editX, *editY)
 	case "pin":
 		if *imagePath == "" {
 			fmt.Fprintln(os.Stderr, "pin 模式需 -image")

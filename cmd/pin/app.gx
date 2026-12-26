@@ -196,7 +196,7 @@ pub func TbCell(props scene.Props) *scene.Instance {
     let it = scene.get[TbItem](props, "item")()
     let isRec = it.ID == "rec"
     return <div position="absolute" left={fmt.sprint(it.X)} top={fmt.sprint(tbBtnY)} width={fmt.sprint(it.W)} height={fmt.sprint(tbBtn)} gx-role="button" cursor="pointer" onClick={() => tbAct(it.ID)} bg={PickStr(isRec, PickStr(recording, cRed, cSurface), cSurface)} border={cLine} border-width="1" border-radius="10" corner-style={cornerStyle} flex-direction="column" align-items="center" justify-content="center">
-        <span color={PickStr(isRec && recording, "#ffffff", cText)} font-size="15" weight={PickStr(isRec && recording, "bold", "normal")}>{it.Label}</span>
+        <SvgIcon src={it.Icon} size="20" color={PickStr(isRec, PickStr(recording, "#ffffff", cRed), "#c9c9cf")} stroke-width="1.9"/>
     </div>
 }
 

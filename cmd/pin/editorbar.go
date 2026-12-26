@@ -12,47 +12,47 @@ import (
 	"strconv"
 	"strings"
 
+	rb "github.com/gox-projects/gox-backend/rust/go"
 	"github.com/gox-projects/pin/internal/pin"
 	"github.com/robertpanvip/gox-core/platform"
-	rb "github.com/gox-projects/gox-backend/rust/go"
 )
 
 // editorImagePath 当前标注的落盘 PNG 路径（runEditor 设置）。
 var editorImagePath string
 
 const (
-	barBtnW    = 34  // 普通按钮宽
-	barBtnSepW = 9   // 分隔条宽
-	barGap     = 4   // 按钮间距
-	barPadH    = 10  // 工具条左右内边距
-	barHeight       = 44  // 工具条高度
-	barMargin  = 12  // 工具条距窗口底边
-	panelWidth     = 264 // 弹出面板宽
-	panelHeight     = 178 // 弹出面板高
+	barBtnW     = 34  // 普通按钮宽
+	barBtnSepW  = 9   // 分隔条宽
+	barGap      = 4   // 按钮间距
+	barPadH     = 10  // 工具条左右内边距
+	barHeight   = 44  // 工具条高度
+	barMargin   = 12  // 工具条距窗口底边
+	panelWidth  = 264 // 弹出面板宽
+	panelHeight = 178 // 弹出面板高
 )
 
 // BarItem 工具条条目：btn 普通按钮 / sep 分隔条。
 type BarItem struct {
-	ID    string
-	Label string
-	Kind  string
-	X     int // 条内偏移（由 Go 计算，渲染与命中测试共用）
-	W     int
+	ID   string
+	Kind string
+	Icon string // 24×24 网格 SVG 文本（矢量，经 widgets.icon 绘制）
+	X    int    // 条内偏移（由 Go 计算，渲染与命中测试共用）
+	W    int
 }
 
 // barItemsList 工具条条目定义（PixPin 式：工具 | 撤销重做 | 面板 | 动作）。
 func barItemsList() []BarItem {
-	mk := func(id, label string) BarItem { return BarItem{ID: id, Label: label, Kind: "btn", W: barBtnW} }
+	mk := func(id, icon string) BarItem { return BarItem{ID: id, Kind: "btn", Icon: iconSVG(icon), W: barBtnW} }
 	sep := BarItem{Kind: "sep", W: barBtnSepW}
 	return []BarItem{
-		mk("tool_rect", "框"), mk("tool_ellipse", "圆"), mk("tool_arrow", "箭"), mk("tool_pen", "笔"),
-		mk("tool_mosaic", "马"), mk("tool_blur", "糊"), mk("tool_ocr_select", "字"),
+		mk("tool_rect", "rect"), mk("tool_ellipse", "ellipse"), mk("tool_arrow", "arrow"), mk("tool_pen", "pen"),
+		mk("tool_mosaic", "mosaic"), mk("tool_blur", "blur"), mk("tool_ocr_select", "text"),
 		sep,
-		mk("undo", "撤"), mk("redo", "重"),
+		mk("undo", "undo"), mk("redo", "redo"),
 		sep,
-		mk("panel_color", "色"), mk("panel_ocr", "文"),
+		mk("panel_color", "palette"), mk("panel_ocr", "textlines"),
 		sep,
-		mk("pin", "钉"), mk("copy", "复"), mk("save", "存"), mk("close", "×"),
+		mk("pin", "pin"), mk("copy", "copy"), mk("save", "save"), mk("close", "close"),
 	}
 }
 
@@ -69,12 +69,12 @@ func layoutBarItems(items []BarItem) (int, []BarItem) {
 // editorGeom 编辑器窗口几何：图窗口与选区一致时工具条悬浮在图片底部；
 // 选区太窄放不下工具条时，窗口加宽居中图片、工具条排在图片下方。
 type editorGeom struct {
-	WinW, WinH        int // 窗口尺寸
-	ImgX, ImgY        int // 图片在窗口内的偏移
-	ImgW, ImgH        int // 图片显示尺寸
-	BarX, BarY, BarW  int // 工具条位置（悬浮时与图片重叠）
-	PanelX, PanelY    int // 弹出面板位置（工具条上方）
-	Overlay           bool // 工具条是否悬浮在图片上
+	WinW, WinH       int  // 窗口尺寸
+	ImgX, ImgY       int  // 图片在窗口内的偏移
+	ImgW, ImgH       int  // 图片显示尺寸
+	BarX, BarY, BarW int  // 工具条位置（悬浮时与图片重叠）
+	PanelX, PanelY   int  // 弹出面板位置（工具条上方）
+	Overlay          bool // 工具条是否悬浮在图片上
 }
 
 func editorLayout(iw, ih, dispW, dispH int) editorGeom {
