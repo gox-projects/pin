@@ -207,7 +207,8 @@ func onGlobalInput(ev pin.GlobalInputEvent) {
 	}
 	debugf("global %s btn=%d at %d,%d key=%q", ev.Type, ev.Button, ev.X, ev.Y, ev.Key)
 	cursorMu.Lock()
-	if ev.X >= 0 && ev.Y >= 0 {
+	// 仅鼠标事件携带真实坐标；按键事件的 X/Y 恒为 0，不能覆盖光标位置。
+	if ev.Type != "key_down" && ev.Type != "key_up" && ev.X >= 0 && ev.Y >= 0 {
 		cursorX, cursorY = ev.X, ev.Y
 	}
 	armed := pickArmed
@@ -235,6 +236,8 @@ func onGlobalInput(ev pin.GlobalInputEvent) {
 			toggleRecord()
 		case "F6":
 			DoAction("pin_desktop")
+		case "F7":
+			DoAction("ocr_run")
 		}
 	}
 }
@@ -406,7 +409,10 @@ func openEditorProcess(shot *pin.Shot) {
 		setStatusMsg("error", "保存截图失败: %v", err)
 		return
 	}
-	cmd := exec.Command(selfBin(), "-mode=editor", "-image="+p)
+	cmd := exec.Command(selfBin(), "-mode=editor", "-image="+p,
+		"-tool="+tool(), "-ocrlang="+ocrLang(),
+		"-color="+color(), "-stroke="+fmt.Sprint(stroke()),
+		"-mosaic="+fmt.Sprint(mosaic()), "-blur="+fmt.Sprint(blur()))
 	startDetached(cmd)
 	setStatusMsg("ok", "标注窗口已打开：拖拽绘制，Ctrl+Z 撤销，Esc 关闭")
 }
@@ -419,7 +425,7 @@ func startDetached(cmd *exec.Cmd) {
 	go func() { _ = cmd.Wait() }()
 }
 
-func runEditor(imagePath, toolName, clr string, sw, fmtColor, mosaicSize, blurRadius int) {
+func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaicSize, blurRadius int) {
 	img, err := loadImageRGBA(imagePath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "读取图像失败:", err)
@@ -452,6 +458,9 @@ func runEditor(imagePath, toolName, clr string, sw, fmtColor, mosaicSize, blurRa
 	setColorFmt(fmtColor)
 	setMosaic(mosaicSize)
 	setBlur(blurRadius)
+	if ocrLangStr != "" {
+		setOcrLang(ocrLangStr)
+	}
 
 	handle := app.Use(rb.NewBackend())
 	a, err := handle.Render(func() any { return p_EditorCanvas(scene.Props{}) }, app.WindowConfig{
@@ -525,8 +534,40 @@ func runEditor(imagePath, toolName, clr string, sw, fmtColor, mosaicSize, blurRa
 	_ = handle.Run()
 }
 
+func ocrSelectAndCopy(img *image.RGBA, r image.Rectangle) {
+	res, err := pin.RecognizeText(img, ocrLang())
+	if err != nil {
+		setStatusMsg("error", "OCR 识别失败: %v", err)
+		return
+	}
+	txt := pin.TextInRect(res, r)
+	if txt == "" {
+		if w, ok := pin.HitWord(res, r.Min.X+r.Dx()/2, r.Min.Y+r.Dy()/2); ok {
+			txt = w.Text
+		}
+	}
+	if txt == "" {
+		setStatusMsg("idle", "选区内未识别到文字")
+		return
+	}
+	applyOCRResult(res)
+	if err := platform.Clipboard.SetText(txt); err != nil {
+		setStatusMsg("error", "复制失败: %v", err)
+		return
+	}
+	setStatusMsg("ok", "已划选复制: %s", txt)
+}
+
 func commitStroke(ed *pin.Editor, t, clr string, sw float64, fmtColor, mosaicSize, blurRadius int,
 	x0, y0, x1, y1 int, pts [][2]float64) {
+	if t == "ocr_select" {
+		r := image.Rect(minInt(x0, x1), minInt(y0, y1), maxInt(x0, x1)+1, maxInt(y0, y1)+1)
+		if r.Dx() < 8 || r.Dy() < 8 {
+			r = image.Rect(x1-12, y1-12, x1+12, y1+12)
+		}
+		ocrSelectAndCopy(ed.Result(), r)
+		return
+	}
 	if t == "picker" {
 		if val, err := ed.ColorAt(x1, y1, fmtColor); err == nil {
 			hex, _ := ed.ColorAt(x1, y1, rb.ColorHex)

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,6 +47,12 @@ type PinInfo struct {
 	Height int
 }
 
+type OCRLineView struct {
+	ID   string
+	Text string
+	Conf string
+}
+
 // ---- signal setter（GX sig 生成同名函数：读 foo()，写 foo(v)）----
 
 func setTool(v string)        { tool(v) }
@@ -67,6 +74,10 @@ func setPickHSV(v string)     { pickHSV(v) }
 func setQrText(v string)      { qrText(v) }
 func setQrInput(v string)     { qrInput(v) }
 func setQrURI(v string)       { qrURI(v) }
+func setOcrLang(v string)     { ocrLang(v) }
+func setOcrText(v string)     { ocrText(v) }
+func setOcrLines(v []OCRLineView) { ocrLines(v) }
+func setOcrMaskWords(v string) { ocrMaskWords(v) }
 func setRecFormat(v string)   { recFormat(v) }
 func setRecFPS(v int)         { recFPS(v) }
 func setRecording(v bool)     { recording(v) }
@@ -105,6 +116,19 @@ func QrInput() *scene.Instance {
 		Tone:        signal.New(""),
 		Icon:        signal.New(""),
 		OnInput:     widgets.BindInput(func(s string) { setQrInput(s) }),
+	})
+}
+
+// OCRMaskInput 是敏感词输入框（逗号/空格分隔）。
+func OCRMaskInput() *scene.Instance {
+	return widgets.Input(widgets.InputProps{
+		Id:          signal.New("pin-ocr-mask-input"),
+		Value:       signal.Computed(func() string { return ocrMaskWords() }),
+		Placeholder: signal.New("敏感词，逗号分隔…"),
+		Width:       signal.New("100%"),
+		Tone:        signal.New(""),
+		Icon:        signal.New(""),
+		OnInput:     widgets.BindInput(func(s string) { setOcrMaskWords(s) }),
 	})
 }
 
@@ -359,6 +383,12 @@ func DoAction(act string) {
 		} else {
 			setStatusMsg("idle", "无可重做操作")
 		}
+	case "ocr_run":
+		runOCR()
+	case "ocr_copy":
+		copyOCRText()
+	case "ocr_mask":
+		autoMaskOCR()
 	case "qr_scan":
 		scanQR()
 	case "qr_gen":
@@ -366,8 +396,164 @@ func DoAction(act string) {
 	case "record_toggle":
 		toggleRecord()
 	default:
+		if strings.HasPrefix(act, "ocr_copy_line:") {
+			copyOCRLine(strings.TrimPrefix(act, "ocr_copy_line:"))
+			return
+		}
+		if strings.HasPrefix(act, "ocr_mask_preset:") {
+			autoMaskPreset(strings.TrimPrefix(act, "ocr_mask_preset:"))
+			return
+		}
 		setStatusMsg("error", "未知动作: %s", act)
 	}
+}
+
+func currentImage() (*pin.Editor, error) {
+	e := eng()
+	if e.editor == nil || e.editor.Result() == nil {
+		return nil, fmt.Errorf("请先截图再识别")
+	}
+	return e.editor, nil
+}
+
+func applyOCRResult(res pin.OCRResult) {
+	views := make([]OCRLineView, 0, len(res.Lines))
+	for i, l := range res.Lines {
+		conf := ""
+		if len(l.Words) > 0 {
+			conf = fmt.Sprintf("%.0f%%", l.Words[0].Confidence)
+		}
+		views = append(views, OCRLineView{
+			ID:   fmt.Sprintf("ocr-line-%d", i),
+			Text: l.Text,
+			Conf: conf,
+		})
+	}
+	setOcrText(res.Text)
+	setOcrLines(views)
+	debugf("OCR views=%d: %+v", len(views), views)
+}
+
+func runOCR() {
+	ed, err := currentImage()
+	if err != nil {
+		setStatusMsg("error", "%v", err)
+		return
+	}
+	res, err := pin.RecognizeText(ed.Result(), ocrLang())
+	if err != nil {
+		setStatusMsg("error", "OCR 识别失败: %v", err)
+		return
+	}
+	applyOCRResult(res)
+	debugf("OCR result: lines=%d words=%d text=%q", len(res.Lines), len(res.Words), truncateStr(res.Text, 200))
+	if res.Text == "" {
+		setStatusMsg("idle", "未识别到文字")
+		return
+	}
+	setStatusMsg("ok", "OCR 识别到 %d 行 / %d 词", len(res.Lines), len(res.Words))
+}
+
+func copyOCRText() {
+	txt := ocrText()
+	if txt == "" {
+		setStatusMsg("idle", "请先识别文字")
+		return
+	}
+	if err := platform.Clipboard.SetText(txt); err != nil {
+		setStatusMsg("error", "复制失败: %v", err)
+		return
+	}
+	setStatusMsg("ok", "已复制 OCR 全文（%d 字）", len([]rune(txt)))
+}
+
+func copyOCRLine(id string) {
+	n, err := strconv.Atoi(strings.TrimPrefix(id, "ocr-line-"))
+	if err != nil || n < 0 || n >= len(ocrLines()) {
+		setStatusMsg("error", "未找到该行")
+		return
+	}
+	txt := ocrLines()[n].Text
+	if err := platform.Clipboard.SetText(txt); err != nil {
+		setStatusMsg("error", "复制失败: %v", err)
+		return
+	}
+	setStatusMsg("ok", "已复制: %s", txt)
+}
+
+func autoMaskOCR() {
+	ed, err := currentImage()
+	if err != nil {
+		setStatusMsg("error", "%v", err)
+		return
+	}
+	raw := ocrMaskWords()
+	keywords := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == ',' || r == '，' || r == ' ' || r == ';' || r == '；' || r == '\n'
+	})
+	if len(keywords) == 0 {
+		setStatusMsg("error", "请先输入要打码的关键词（逗号分隔）")
+		return
+	}
+	res, err := pin.RecognizeText(ed.Result(), ocrLang())
+	if err != nil {
+		setStatusMsg("error", "OCR 识别失败: %v", err)
+		return
+	}
+	applyOCRResult(res)
+	rects := pin.MaskRects(res, keywords, maxInt(3, mosaic()/2))
+	if len(rects) == 0 {
+		setStatusMsg("idle", "未命中敏感词: %s", strings.Join(keywords, " / "))
+		return
+	}
+	applyMaskRects(ed, rects, "敏感词")
+}
+
+func autoMaskPreset(preset string) {
+	names := map[string]string{
+		"phone": "手机号", "idcard": "身份证号", "bankcard": "银行卡号", "email": "邮箱",
+	}
+	label, ok := names[preset]
+	if !ok {
+		setStatusMsg("error", "未知打码预设: %s", preset)
+		return
+	}
+	ed, err := currentImage()
+	if err != nil {
+		setStatusMsg("error", "%v", err)
+		return
+	}
+	res, err := pin.RecognizeText(ed.Result(), ocrLang())
+	if err != nil {
+		setStatusMsg("error", "OCR 识别失败: %v", err)
+		return
+	}
+	applyOCRResult(res)
+	rects := pin.MaskRectsByPreset(res, preset, maxInt(3, mosaic()/2))
+	if len(rects) == 0 {
+		setStatusMsg("idle", "未识别到需打码的%s", label)
+		return
+	}
+	applyMaskRects(ed, rects, label)
+}
+
+func applyMaskRects(ed *pin.Editor, rects []image.Rectangle, label string) {
+	for _, r := range rects {
+		if err := ed.ApplyFilter(r, rb.FilterMosaic, float32(mosaic())); err != nil {
+			setStatusMsg("error", "打码失败: %v", err)
+			return
+		}
+	}
+	refreshMainPreview()
+	setStatusMsg("ok", "已对 %d 处%s打码", len(rects), label)
+}
+
+func truncateStr(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "..."
 }
 
 func atoi(s string) int {
@@ -384,7 +570,9 @@ func atoi(s string) int {
 func shotWindowUnderCursor() {
 	e := eng()
 	x, y := cursorPos()
+	debugf("F2 cursor=(%d,%d)", x, y)
 	w, found, err := e.capture.WindowByPoint(x, y)
+	debugf("F2 pick window id=%s title=%q rect=%d,%d %dx%d found=%v err=%v", w.ID, w.Title, w.X, w.Y, w.Width, w.Height, found, err)
 	if err == nil && found {
 		if id, perr := parseUint64(w.ID); perr == nil {
 			if shot, serr := e.capture.WindowShot(id); serr == nil {
@@ -643,6 +831,7 @@ func Launch(build func() any) {
 	colorFmtInt := flag.Int("colorfmt", 0, "editor 取色格式")
 	mosaicSize := flag.Int("mosaic", 0, "editor 马赛克块大小")
 	blurSize := flag.Int("blur", 0, "editor 模糊半径")
+	ocrLangFlag := flag.String("ocrlang", "", "editor OCR 语言：mixed / zh / en")
 	flag.Parse()
 
 	if *selfTest {
@@ -673,7 +862,7 @@ func Launch(build func() any) {
 		if s <= 0 { s = stroke() }
 		if m <= 0 { m = mosaic() }
 		if b <= 0 { b = blur() }
-		runEditor(*imagePath, t, c, s, f, m, b)
+		runEditor(*imagePath, t, c, *ocrLangFlag, s, f, m, b)
 	case "pin":
 		if *imagePath == "" {
 			fmt.Fprintln(os.Stderr, "pin 模式需 -image")

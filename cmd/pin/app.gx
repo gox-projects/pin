@@ -44,6 +44,7 @@ func App(props scene.Props) *scene.Instance {
                 <ToolButton id="arrow" label="箭头"/>
                 <ToolButton id="brush" label="画笔"/>
                 <ToolButton id="picker" label="取色 (F4)"/>
+                <ToolButton id="ocr_select" label="划选文字 OCR"/>
 
                 <div height="1" bg={C_LINE} width="100%"/>
 
@@ -99,6 +100,35 @@ func App(props scene.Props) *scene.Instance {
                     <span bg={pickedColor} width="18" height="18" border-radius="5" corner-style={SQUI} border={C_LINE} border-width="1"/>
                     <span color={C_TEXT} font-size="11" weight="bold">{pickRGB}</span>
                 </div>
+
+                <div height="1" bg={C_LINE} width="100%"/>
+
+                <SectionLabel text="OCR 文字识别 (F7)"/>
+                <div flex-direction="row" gap="4" width="100%">
+                    <div gx-role="button" cursor="pointer" onClick={() => SetOCRLang("mixed")} bg={PickStr(ocrLang == "mixed", C_ACCENT_DIM, C_SURFACE)} border={C_LINE} border-width="1" border-radius={R_SMALL} corner-style={SQUI} height="24" padding="0 8"><span color={C_TEXT} font-size="10">中英</span></div>
+                    <div gx-role="button" cursor="pointer" onClick={() => SetOCRLang("zh")} bg={PickStr(ocrLang == "zh", C_ACCENT_DIM, C_SURFACE)} border={C_LINE} border-width="1" border-radius={R_SMALL} corner-style={SQUI} height="24" padding="0 8"><span color={C_TEXT} font-size="10">中文</span></div>
+                    <div gx-role="button" cursor="pointer" onClick={() => SetOCRLang("en")} bg={PickStr(ocrLang == "en", C_ACCENT_DIM, C_SURFACE)} border={C_LINE} border-width="1" border-radius={R_SMALL} corner-style={SQUI} height="24" padding="0 8"><span color={C_TEXT} font-size="10">英文</span></div>
+                </div>
+                <div flex-direction="row" gap="6" width="100%">
+                    <ActionButton label="识别文字" act="ocr_run" primary={true}/>
+                    <ActionButton label="复制全文" act="ocr_copy" primary={false}/>
+                </div>
+                <div bg={C_SURFACE} border={C_LINE} border-width="1" border-radius={R_SMALL} corner-style={SQUI} padding="8" gap="4" width="100%">
+                    <span color={C_GREEN} font-size="10" weight="bold">识别结果 · 点击行复制</span>
+                    <For each={ocrLines} key={(l OCRLineView) => l.ID}>{(l OCRLineView) => <OCRLineRow item={l}/>}</For>
+                </div>
+
+                <div height="1" bg={C_LINE} width="100%"/>
+
+                <SectionLabel text="敏感词自动打码"/>
+                <div flex-direction="row" gap="4" width="100%">
+                    <div gx-role="button" cursor="pointer" onClick={() => RunAction("ocr_mask_preset:phone")} bg={C_SURFACE} border={C_LINE} border-width="1" border-radius={R_SMALL} corner-style={SQUI} height="24" padding="0 7"><span color={C_TEXT} font-size="10">手机号</span></div>
+                    <div gx-role="button" cursor="pointer" onClick={() => RunAction("ocr_mask_preset:idcard")} bg={C_SURFACE} border={C_LINE} border-width="1" border-radius={R_SMALL} corner-style={SQUI} height="24" padding="0 7"><span color={C_TEXT} font-size="10">身份证</span></div>
+                    <div gx-role="button" cursor="pointer" onClick={() => RunAction("ocr_mask_preset:bankcard")} bg={C_SURFACE} border={C_LINE} border-width="1" border-radius={R_SMALL} corner-style={SQUI} height="24" padding="0 7"><span color={C_TEXT} font-size="10">银行卡</span></div>
+                    <div gx-role="button" cursor="pointer" onClick={() => RunAction("ocr_mask_preset:email")} bg={C_SURFACE} border={C_LINE} border-width="1" border-radius={R_SMALL} corner-style={SQUI} height="24" padding="0 7"><span color={C_TEXT} font-size="10">邮箱</span></div>
+                </div>
+                {OCRMaskInput()}
+                <ActionButton label="按关键词打码" act="ocr_mask" primary={false}/>
 
                 <div height="1" bg={C_LINE} width="100%"/>
 

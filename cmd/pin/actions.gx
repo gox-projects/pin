@@ -17,6 +17,10 @@ func SetColorFmt(f int) {
 
 func SetRecFormat(f string) { setRecFormat(f) }
 
+func SetOCRLang(lang string) { setOcrLang(lang) }
+
+func CopyOCRLine(id string) { DoAction("ocr_copy_line:" + id) }
+
 func RunAction(act string) {
     DoAction(act)
 }

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Pin 验证脚本。
 #  1) 引擎自检（-selftest）：真实抓屏/取色/放大镜/标注/滤镜/撤销/二维码/贴图板/录屏编码
-#  2) 离屏渲染（-offscreen）：产出真实 GX 场景树 PNG
-#  3) 真实输入端到端（Xvfb + xdotool）：F3 截图 → 标注拖拽 → 红像素断言；F4 取色；F5 录屏
+#  2) 引擎单元测试：OCR 中英识别/划选命中/关键词与预设打码定位
+#  3) 离屏渲染（-offscreen）：产出真实 GX 场景树 PNG
+#  4) 真实输入端到端（Xvfb + xdotool）：F3 截图 → 标注拖拽 → 红像素断言；F4 取色；F5 录屏；F7 OCR
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -15,11 +16,14 @@ fi
 echo "=== 1. 引擎自检 ==="
 xvfb-run -a -s '-screen 0 1280x800x24' "$BIN" -selftest
 
-echo "=== 2. 离屏渲染 ==="
+echo "=== 2. 引擎单元测试（含 OCR） ==="
+GOTOOLCHAIN=auto GOSUMDB=sum.golang.org GOWORK=off CGO_ENABLED=1 GOFLAGS=-mod=mod go test ./internal/pin -count=1
+
+echo "=== 3. 离屏渲染 ==="
 mkdir -p verify
 "$BIN" -offscreen -out verify
 
-echo "=== 3. 真实输入端到端 ==="
+echo "=== 4. 真实输入端到端 ==="
 if ! command -v xdotool >/dev/null || ! command -v scrot >/dev/null; then
   echo "跳过 GUI 端到端（缺少 xdotool / scrot）"
   exit 0

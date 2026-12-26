@@ -41,6 +41,13 @@ func ShotRow(props scene.Props) *scene.Instance {
     </div>
 }
 
+func OCRLineRow(props scene.Props) *scene.Instance {
+    let item = scene.get[OCRLineView](props, "item")()
+    return <div gx-role="button" cursor="pointer" onClick={() => CopyOCRLine(item.ID)} bg={C_SURFACE_2} border={C_LINE} border-width="1" border-radius="6" corner-style={SQUI} padding="5 7" width="100%">
+        <span color={C_TEXT} font-size="10">{item.Text}</span>
+    </div>
+}
+
 func PinRow(props scene.Props) *scene.Instance {
     let id = scene.get[string](props, "id")()
     let item = scene.get[PinInfo](props, "item")()

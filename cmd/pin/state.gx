@@ -29,6 +29,12 @@ sig qrText = ""
 sig qrInput = ""
 sig qrURI = ""
 
+// ---- OCR 文字识别 ----
+sig ocrLang = "mixed"
+sig ocrText = ""
+sig ocrLines = []OCRLineView{}
+sig ocrMaskWords = ""
+
 // ---- 录屏 ----
 sig recFormat = "mp4"
 sig recFPS = 15
