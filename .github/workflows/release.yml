@@ -57,7 +57,9 @@ jobs:
           asset="gxbackend-rust-${{ matrix.platform }}.tar.gz"
           gh release download rust-prebuilt --repo gox-projects/gox-backend \
             --pattern "$asset" --dir /tmp/pin-prebuilt
-          tar xzf "/tmp/pin-prebuilt/$asset" -C gox-backend
+          tar tzf "/tmp/pin-prebuilt/$asset" | head -3
+          mkdir -p gox-backend/rust/rust/target/release
+          tar xzf "/tmp/pin-prebuilt/$asset" -C gox-backend/rust/rust/target/release
           ls -lh gox-backend/rust/rust/target/release/libgxbackend_rust.a
 
       - name: 构建 gox 编译器
