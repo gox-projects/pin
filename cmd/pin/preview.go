@@ -21,23 +21,41 @@ import (
 )
 
 // previewCanvasNode 把 canvas ops 渲染成 <canvas> 节点（矢量叠加层）。
+//
+// 关键：ops/w/h 必须以 getter 形式挂到 OpDynAttr 动态插槽上。GX 组件函数只执行
+// 一次，若把求值后的字符串烤成静态 OpAttr，信号后续变化将永远不会上屏（预览
+// 冻结在起笔第一笔，只有 commit 后才出现完整笔迹）。动态插槽由 GX 叶子 effect
+// 驱动：信号变化 → SetPart → ChangeSetAttr 增量帧 → 后端重绘。
 func previewCanvasNode(ops, w, h any) *scene.Instance {
-	ws := gxicon.NumString(w)
-	if ws == "" {
-		ws = "0"
+	// 规整为 func() any：GX props getter 可能是 func() any / func() string，
+	// Go 直调也可能传常量。
+	get := func(v any) func() any {
+		switch g := v.(type) {
+		case func() any:
+			return g
+		case func() string:
+			return func() any { return g() }
+		default:
+			return func() any { return v }
+		}
 	}
-	hs := gxicon.NumString(h)
-	if hs == "" {
-		hs = "0"
+	numStr := func(g func() any) func() any {
+		return func() any { return gxicon.NumString(g()) }
 	}
-	opsStr, _ := ops.(string)
-	return scene.Render(scene.Template{Ops: []scene.Op{
-		{Code: scene.OpElem, Arg: "canvas"},
-		{Code: scene.OpAttr, Key: "width", Arg: ws},
-		{Code: scene.OpAttr, Key: "height", Arg: hs},
-		{Code: scene.OpAttr, Key: canvas.PropKey, Arg: opsStr},
-		{Code: scene.OpClose},
-	}})
+	wGet, hGet := get(w), get(h)
+	opsGet := get(ops)
+	return scene.Render(scene.Template{
+		// N 必须显式声明：compile 按 t.N 分配动态插槽，缺省 0 会把全部
+		// OpDynAttr 静默丢弃（getter 永不求值，预览冻结）。
+		N: 3,
+		Ops: []scene.Op{
+			{Code: scene.OpElem, Arg: "canvas"},
+			{Code: scene.OpDynAttr, Key: "width", Slot: 0},
+			{Code: scene.OpDynAttr, Key: "height", Slot: 1},
+			{Code: scene.OpDynAttr, Key: canvas.PropKey, Slot: 2},
+			{Code: scene.OpClose},
+		},
+	}, numStr(wGet), numStr(hGet), opsGet)
 }
 
 // shapePreviewOps 把绘制中形状转成显示坐标的 canvas 指令。

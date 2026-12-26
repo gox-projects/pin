@@ -56,11 +56,10 @@ pub func EditorCanvas(props scene.Props) *scene.Instance {
 }
 
 // ShapePreview 绘制中形状矢量预览：preview.go 的 previewCanvasNode（canvas 指令）。
+// 注意传 getter 本身（不调用）：组件函数只执行一次，动态属性要交给 OpDynAttr
+// 插槽才能跟随 previewOps 信号实时更新。
 pub func ShapePreview(props scene.Props) *scene.Instance {
-    let ops = scene.get[string](props, "ops")()
-    let w = scene.get[string](props, "w")()
-    let h = scene.get[string](props, "h")()
-    return previewCanvasNode(ops, w, h)
+    return previewCanvasNode(scene.get[string](props, "ops"), scene.get[string](props, "w"), scene.get[string](props, "h"))
 }
 
 // BarCell 工具条单元格：普通按钮 / 分隔条，按 Go 下发的 X 绝对定位。
