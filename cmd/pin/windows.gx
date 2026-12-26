@@ -1736,10 +1736,15 @@ func runPinWindow(imagePath, id string, x, y, w, h int) {
 	}
 	defer handle.Close()
 	Win := handle.WindowOf(a).(*rb.Window)
+
+	// X11 下 WindowConfig 的 X/Y 不被 winit 尊重，窗口创建后显式定位；
+	// 同时恢复鼠标穿透（透明区域点击落到下层窗口）。
 	go func() {
-		time.Sleep(120 * time.Millisecond)
+		time.Sleep(150 * time.Millisecond)
+		_ = platform.WindowCtl.SetPosition(x, y)
 		_ = Win.SetMousePassthroughMode(rb.PassthroughRegion)
 	}()
+
 	var dragging bool
 	var dx, dy, bx, by int
 	Win.SetDispatcher(func(ev rb.InputEvent) {
@@ -1827,6 +1832,14 @@ func runTrimVideo(videoPath string) {
 	}
 	defer handle.Close()
 	Win := handle.WindowOf(a).(*rb.Window)
+
+	// X11 下 winit 不尊重 WindowConfig 位置，创建后居中显式定位。
+	go func() {
+		time.Sleep(150 * time.Millisecond)
+		if sc, err := pin.NewCaptureService("").PrimaryScreen(); err == nil {
+			_ = platform.WindowCtl.SetPosition(sc.Bounds.X+(sc.Bounds.Width-640)/2, sc.Bounds.Y+(sc.Bounds.Height-500)/2)
+		}
+	}()
 
 	// 时间轴拖拽：按下选最近手柄，移动跟手；坐标→时间由信号承载。
 	dragStart := false // true=拖起点（绿），false=拖终点（红）
