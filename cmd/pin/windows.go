@@ -1324,8 +1324,17 @@ func commitStroke(ed *pin.Editor, t, clr string, sw float64, fmtColor, mosaicSiz
 	}
 	if t == "mosaic" || t == "blur" || t == "spotlight" {
 		r := image.Rect(minInt(x0, x1), minInt(y0, y1), maxInt(x0, x1)+1, maxInt(y0, y1)+1)
-		if r.Dx() < 4 || r.Dy() < 4 {
-			return
+		// 单行/单列划线（水平打码一行文字很常见）宽高只有 1px，
+		// 以笔划末端为中心扩展到最小 8px，避免静默丢笔；
+		// 越界部分由 ApplyFilter 内部 Intersect 收敛。
+		const minFilter = 8
+		if r.Dx() < minFilter {
+			r.Min.X = x1 - minFilter/2
+			r.Max.X = x1 + minFilter/2
+		}
+		if r.Dy() < minFilter {
+			r.Min.Y = y1 - minFilter/2
+			r.Max.Y = y1 + minFilter/2
 		}
 		kind, param := rb.FilterMosaic, float32(mosaicSize)
 		if t == "blur" {
