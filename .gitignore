@@ -19,3 +19,5 @@
 *.test
 /pin
 /pin.exe
+*.pyc
+__pycache__/
