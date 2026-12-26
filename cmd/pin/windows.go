@@ -489,6 +489,12 @@ func openEditorProcess(shot *pin.Shot, px, py int) {
 }
 
 func startDetached(cmd *exec.Cmd) {
+	if os.Getenv("PIN_DEBUG") != "" {
+		logFile, _ := os.OpenFile("/tmp/pin-child.log", os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+		if logFile != nil {
+			cmd.Stdout, cmd.Stderr = logFile, logFile
+		}
+	}
 	if err := cmd.Start(); err != nil {
 		debugf("启动子进程失败: %v", err)
 		return
@@ -522,7 +528,12 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 	editorImagePath = imagePath
 	edGeom := geom
 	ed := pin.NewEditor(img)
-	uri, _ := rgbaToDataURI(img)
+	// 显示图预缩放到显示尺寸再给 <img>（1:1 显示；GX <img> 自身缩放渲染会全黑）。
+	initImg := img
+	if geom.ImgW > 0 && geom.ImgH > 0 && (geom.ImgW != iw || geom.ImgH != ih) {
+		initImg = displayResize(img, geom.ImgW, geom.ImgH)
+	}
+	uri, _ := rgbaToDataURI(initImg)
 	setEditorURI(uri)
 	setEditorW(w)
 	setEditorH(h)
@@ -580,13 +591,26 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 	var sx0, sy0 int
 	var pts [][2]float64
 	var lastPX, lastPY int
+	// displaySrc 把编辑帧转成显示用 src：预缩放到显示尺寸的 data URI
+	// （GX <img> 自身缩放渲染会全黑，必须 1:1 显示；编辑数据仍是原分辨率）。
+	displaySrc := func(img *image.RGBA) (string, bool) {
+		if img == nil {
+			return "", false
+		}
+		dw, dh := edGeom.ImgW, edGeom.ImgH
+		if dw > 0 && dh > 0 && (dw != img.Bounds().Dx() || dh != img.Bounds().Dy()) {
+			img = displayResize(img, dw, dh)
+		}
+		u, err := rgbaToDataURI(img)
+		return u, err == nil
+	}
 	refresh := func() {
 		result := ed.Result()
 		if result == nil {
 			return
 		}
-		u, err := rgbaToDataURI(result)
-		if err != nil {
+		u, ok := displaySrc(result)
+		if !ok {
 			return
 		}
 		setEditorURI(u)
@@ -597,14 +621,29 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 		if img == nil {
 			return
 		}
-		u, err := rgbaToDataURI(img)
-		if err != nil {
+		u, ok := displaySrc(img)
+		if !ok {
 			return
 		}
 		setEditorURI(u)
 		_ = a.DrawNow()
 	}
-	// previewShape 按当前工具构造「绘制中」形状（滤镜/OCR 选取无预览）。
+	// previewShape 按当前工具构造「绘制中」形状（滤镜/OCR 选取走 PreviewFilter 分支）。
+	previewFilter := func(x, y int) *image.RGBA {
+		r := image.Rect(minInt(sx0, x), minInt(sy0, y), maxInt(sx0, x)+1, maxInt(sy0, y)+1)
+		if r.Dx() < 4 || r.Dy() < 4 {
+			return nil
+		}
+		switch tool() {
+		case "mosaic":
+			return ed.PreviewFilter(r, rb.FilterMosaic, float32(mosaicSize))
+		case "blur":
+			return ed.PreviewFilter(r, rb.FilterBlur, float32(blurRadius))
+		case "spotlight":
+			return ed.PreviewFilter(r, rb.FilterSpotlight, 0.7)
+		}
+		return nil
+	}
 	previewShape := func(x, y int) *pin.Shape {
 		sw := float64(stroke())
 		clr := color()
@@ -683,6 +722,7 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 		}
 		switch ev.Kind {
 		case "pointer_down":
+			debugf("editor ptr_down ev=(%v,%v) img=(%v,%v,%v,%v) -> imgpt=(%d,%d) tool=%s", ev.X, ev.Y, edGeom.ImgX, edGeom.ImgY, edGeom.ImgW, edGeom.ImgH, x, y, tool())
 			drawing, sx0, sy0 = true, x, y
 			lastPX, lastPY = x, y
 			pts = [][2]float64{{float64(x), float64(y)}}
@@ -690,9 +730,18 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 			if drawing {
 				pts = append(pts, [2]float64{float64(x), float64(y)})
 				// 实时预览：位移 >= 3px 才重渲染，避免高频 move 卡顿。
-				if s := previewShape(x, y); s != nil && absInt(x-lastPX)+absInt(y-lastPY) >= 3 {
+				if absInt(x-lastPX)+absInt(y-lastPY) >= 3 {
 					lastPX, lastPY = x, y
-					previewFromImage(ed.PreviewShape(*s))
+					switch {
+					case tool() == "mosaic" || tool() == "blur" || tool() == "spotlight":
+						if img := previewFilter(x, y); img != nil {
+							previewFromImage(img)
+						}
+					default:
+						if s := previewShape(x, y); s != nil {
+							previewFromImage(ed.PreviewShape(*s))
+						}
+					}
 				}
 			}
 		case "pointer_up":
@@ -700,6 +749,7 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 				return
 			}
 			drawing = false
+			debugf("editor ptr_up imgpt=(%d,%d)-(%d,%d) tool=%s pts=%d", sx0, sy0, x, y, tool(), len(pts))
 			commitStroke(ed, tool(), color(), float64(stroke()), colorFmt(), mosaicSize, blurRadius,
 				sx0, sy0, x, y, pts)
 			refresh()
@@ -777,7 +827,10 @@ func commitStroke(ed *pin.Editor, t, clr string, sw float64, fmtColor, mosaicSiz
 			kind, param = rb.FilterSpotlight, 0.7
 		}
 		if err := ed.ApplyFilter(r, kind, param); err != nil {
+			debugf("editor ApplyFilter(%v, kind=%d, param=%v) 失败: %v", r, kind, param, err)
 			setStatusMsg("error", "滤镜失败: %v", err)
+		} else {
+			debugf("editor ApplyFilter ok rect=%v", r)
 		}
 		return
 	}

@@ -206,6 +206,11 @@ func rgbaToDataURI(img *image.RGBA) (string, error) {
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(pngBytes), nil
 }
 
+// displayResize 缩放到显示尺寸（走 gox-backend 的 ResizeImage 纯 Go 实现）。
+func displayResize(src *image.RGBA, dw, dh int) *image.RGBA {
+	return rb.ResizeImage(src, dw, dh)
+}
+
 // syncLists 把引擎中的历史/贴图列表同步到 GX 信号。
 func syncLists() {
 	shots := eng().capture.History()

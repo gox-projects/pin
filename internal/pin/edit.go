@@ -125,6 +125,21 @@ func (e *Editor) ApplyFilter(rect image.Rectangle, kind int, param float32) erro
 	return nil
 }
 
+// PreviewFilter 返回「当前帧 + 指定区域滤镜」的预览副本，不进撤销栈、不改编辑器状态
+// （供拖拽马赛克/模糊时的实时跟手上屏）。
+func (e *Editor) PreviewFilter(rect image.Rectangle, kind int, param float32) *image.RGBA {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.current == nil {
+		return nil
+	}
+	out := cloneRGBA(e.current)
+	if err := rb.ApplyFilter(out, rect, kind, param); err != nil {
+		return nil
+	}
+	return out
+}
+
 // Undo 撤销一步编辑。
 func (e *Editor) Undo() bool {
 	e.mu.Lock()
