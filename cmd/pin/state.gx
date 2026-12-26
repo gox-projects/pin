@@ -37,7 +37,7 @@ sig ocrMaskWords = ""
 
 // ---- 录屏 ----
 sig recFormat = "mp4"
-sig recFPS = 15
+sig recFPS = 30
 sig recAudio = false
 sig recording = false
 sig recPath = ""
