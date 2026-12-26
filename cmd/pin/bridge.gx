@@ -117,6 +117,23 @@ func setImgX(v int)           { imgX(v) }
 func setImgY(v int)           { imgY(v) }
 func setImgW(v int)           { imgW(v) }
 func setImgH(v int)           { imgH(v) }
+func setEditorTextAt(v bool)  { editorTextAt(v) }
+func setEditorTextX(v int)    { editorTextX(v) }
+func setEditorTextY(v int)    { editorTextY(v) }
+func setEditorTextDraft(v string) { editorTextDraft(v) }
+
+// EditorTextInput 文字标注草稿输入框（编辑器窗口锚定弹出，Go 装配同 QrInput）。
+pub func EditorTextInput() *scene.Instance {
+	return widgets.Input(widgets.InputProps{
+		Id:          signal.New("pin-editor-text-Input"),
+		Value:       signal.Computed(func() string { return editorTextDraft() }),
+		Placeholder: signal.New("输入标注文字，Enter 落墨"),
+		Width:       signal.New("220"),
+		Tone:        signal.New(""),
+		Icon:        signal.New(""),
+		OnInput:     widgets.BindInput(func(s string) { setEditorTextDraft(s) }),
+	})
+}
 
 // PickStr 是 GX 三元选择的 Go 桥接（与 gox-core 语义一致）。
 func PickStr[T any](cond bool, a, b T) T {
@@ -870,7 +887,7 @@ func runSelfTest() error {
 // Launch 是 GX Main 的入口。
 pub func Launch(build func() any) {
 	bootStage("launch: begin")
-	mode := flag.String("mode", "main", "运行模式：Main(常驻工具条) / settings / overlay / Editor / pin")
+	mode := flag.String("mode", "main", "运行模式：main(常驻工具条) / settings / overlay / editor / pin")
 	standby := flag.Bool("standby", false, "预热待命模式：隐藏窗口创建后经 Stdin 等触发（见 warm.go）")
 	offscreen := flag.Bool("offscreen", false, "离屏渲染真实场景树并输出截图")
 	outDir := flag.String("out", ".", "离屏输出目录或框选结果路径")

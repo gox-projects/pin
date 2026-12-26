@@ -17,7 +17,13 @@ echo "=== 1. 引擎自检 ==="
 xvfb-run -a -s '-screen 0 1280x800x24' "$BIN" -selftest
 
 echo "=== 2. 引擎单元测试（含 OCR） ==="
-GOTOOLCHAIN=auto GOSUMDB=sum.golang.org GOWORK=off CGO_ENABLED=1 GOFLAGS=-mod=mod go test ./internal/pin -count=1
+# 产品源码为 .gx（编译为 Go），单测跑在 gxdist 纯 Go 镜像中；
+# dist 不镜像 _test.go，这里临时拷入，测完清理。
+TC="${GO_TC:-/usr/local/go-packages/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.2.linux-amd64}"
+cp internal/pin/*_test.go gxdist/internal/pin/
+GOWORK=off GOTOOLCHAIN=local GOROOT="$TC" PATH="$TC/bin:$PATH" \
+  go -C gxdist test ./internal/pin -count=1
+rm -f gxdist/internal/pin/*_test.go
 
 echo "=== 3. 离屏渲染 ==="
 mkdir -p verify

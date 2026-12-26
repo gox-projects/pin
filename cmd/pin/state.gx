@@ -63,6 +63,16 @@ sig editorW = 0
 sig editorH = 0
 sig editorTool = "rect"
 
+// ---- 文字标注：点击画布弹出输入框，Enter/确定 落墨 ----
+sig editorTextAt = false
+sig editorTextX = 0
+sig editorTextY = 0
+sig editorTextDraft = ""
+sig editorTextSize = 22
+
+// ---- 序号徽章：点击放置，自动递增 ----
+sig badgeNum = 1
+
 // ---- 标注窗悬浮工具条（几何全部由 Go 计算后经 sig 下发，GX 只负责渲染）----
 sig barItems = []BarItem{}
 sig barX = 0

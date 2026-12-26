@@ -6,6 +6,7 @@ package main
 
 import (
 	"fmt"
+	"image"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -46,7 +47,10 @@ func barItemsList() []BarItem {
 	sep := BarItem{Kind: "sep", W: barBtnSepW}
 	return []BarItem{
 		mk("tool_rect", "rect"), mk("tool_ellipse", "ellipse"), mk("tool_arrow", "arrow"), mk("tool_pen", "pen"),
+		mk("tool_text", "textann"), mk("tool_badge", "badge"),
 		mk("tool_mosaic", "mosaic"), mk("tool_blur", "blur"), mk("tool_ocr_select", "text"),
+		sep,
+		mk("tool_eraser", "eraser"), mk("clearann", "clear"), mk("tool_crop", "crop"),
 		sep,
 		mk("undo", "undo"), mk("redo", "redo"),
 		sep,
@@ -163,6 +167,22 @@ pub func BarAction(id string) {
 	case strings.HasPrefix(id, "tool_"):
 		setTool(strings.TrimPrefix(id, "tool_"))
 		setEditorTool(strings.TrimPrefix(id, "tool_"))
+		// 切走文字工具时收起输入框。
+		if strings.TrimPrefix(id, "tool_") != "text" && editorTextAt() {
+			setEditorTextAt(false)
+		}
+	case id == "clearann":
+		if n := ed.ClearAnnotations(); n > 0 {
+			editorRef.Refresh()
+			editorRef.Save()
+			setStatusMsg("ok", "已清除 %d 个标注", n)
+		} else {
+			setStatusMsg("idle", "当前没有可清除的标注")
+		}
+	case id == "text_commit":
+		editorTextCommit()
+	case id == "text_cancel":
+		setEditorTextAt(false)
 	case id == "undo":
 		if ed.Undo() {
 			editorRef.Refresh()
@@ -275,7 +295,7 @@ func editorPinThis() {
 		setStatusMsg("error", "生成贴图失败: %v", err)
 		return
 	}
-	p := filepath.Join(os.TempDir(), fmt.Sprintf("pin-Editor-%d.png", os.Getpid()))
+	p := filepath.Join(os.TempDir(), fmt.Sprintf("pin-editor-%d.png", os.Getpid()))
 	if err := os.WriteFile(p, data, 0o644); err != nil {
 		setStatusMsg("error", "写入贴图失败: %v", err)
 		return
@@ -305,4 +325,67 @@ func editorCopyImage() {
 // editorOCRLineCopy 点击面板中的识别行复制文本。
 func editorOCRLineCopy(id string) {
 	copyOCRLine(id)
+}
+
+// editorTextCommit 把输入框草稿烙成文字标注（图像坐标由锚点换算）。
+func editorTextCommit() {
+	ed := editorRef.Ed
+	if ed == nil || !editorTextAt() {
+		return
+	}
+	draft := editorTextDraft()
+	setEditorTextAt(false)
+	if strings.TrimSpace(draft) == "" {
+		return
+	}
+	g := editorRef.Geom
+	// 显示坐标 → 图像坐标
+	ix := int(float64(editorTextX()-g.ImgX) * float64(maxInt(1, editorImgW())) / float64(maxInt(1, g.ImgW)))
+	iy := int(float64(editorTextY()-g.ImgY) * float64(maxInt(1, editorImgH())) / float64(maxInt(1, g.ImgH)))
+	size := editorTextSize()
+	// 字号随图像分辨率缩放：1000px 宽基准 1.0，避免大图上文字过小。
+	scale := float64(editorImgW()) / 1000
+	if scale < 1 {
+		scale = 1
+	}
+	if err := ed.DrawText(ix, iy, draft, float64(size)*scale, color(), ""); err != nil {
+		setStatusMsg("error", "文字标注失败: %v", err)
+		return
+	}
+	editorRef.Refresh()
+	editorRef.Save()
+}
+
+// editorImgW/H 当前编辑图像的原始尺寸（runEditor/standby 会话写入）。
+var editorImgWH struct {
+	pub W int
+	pub H int
+}
+
+func editorImgW() int { return editorImgWH.W }
+func editorImgH() int { return editorImgWH.H }
+
+// editorApplyCrop 执行画布裁剪并按原显示比例重排编辑器几何（须在事件泵线程调用）。
+// 调用方随后负责：刷新 editorURI、调整窗口尺寸位置。
+func editorApplyCrop(r image.Rectangle) bool {
+	ed := editorRef.Ed
+	if ed == nil {
+		return false
+	}
+	if err := ed.Crop(r); err != nil {
+		setStatusMsg("error", "裁剪失败: %v", err)
+		return false
+	}
+	old := editorRef.Geom
+	nw, nh := r.Dx(), r.Dy()
+	dispW := maxInt(160, int(float64(nw)*float64(old.ImgW)/float64(maxInt(1, editorImgW()))))
+	dispH := maxInt(120, int(float64(nh)*float64(old.ImgH)/float64(maxInt(1, editorImgH()))))
+	g := editorLayout(nw, nh, dispW, dispH)
+	editorRef.Geom = g
+	editorImgWH.W, editorImgWH.H = nw, nh
+	publishEditorBar(g)
+	setEditorW(dispW)
+	setEditorH(dispH)
+	setStatusMsg("ok", "已裁剪至 %d×%d", nw, nh)
+	return true
 }

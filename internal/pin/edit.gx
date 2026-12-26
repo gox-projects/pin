@@ -5,15 +5,18 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"math"
 	"sync"
 	"sync/atomic"
 
 	rb "github.com/gox-projects/gox-backend/rust/go"
 )
 
-// Shape 是一条几何标注，字段与 Rust gx_annotate_draw 的 JSON 对齐。
+// Shape 是一条标注，字段与 Rust gx_annotate_draw 的 JSON 对齐。
+// text/badge 两类由 Go 侧直接调 gx_annotate_text_draw / gx_annotate_badge_draw，
+// 不进几何 JSON 通道；记录在此仅为统一操作历史与命中测试。
 pub type Shape struct {
-	pub Type   string       `json:"type"` // rect / ellipse / line / arrow / brush
+	pub Type   string       `json:"type"` // rect / ellipse / line / arrow / brush / text / badge
 	pub X      *float64     `json:"x,omitempty"`
 	pub Y      *float64     `json:"y,omitempty"`
 	pub Width  *float64     `json:"width,omitempty"`
@@ -26,6 +29,14 @@ pub type Shape struct {
 	pub Color  string       `json:"color,omitempty"` // #RRGGBB
 	pub Fill   bool         `json:"fill,omitempty"`
 	pub Points [][2]float64 `json:"points,omitempty"` // brush 折线
+	// 文字标注
+	pub Text     string  `json:"text,omitempty"`
+	pub FontSize float64 `json:"font_size,omitempty"`
+	pub BG       string  `json:"bg,omitempty"` // 背景色，空 = 无背景
+	// 序号徽章
+	pub Num       int     `json:"num,omitempty"`
+	pub Radius    float64 `json:"radius,omitempty"`
+	pub TextColor string  `json:"text_color,omitempty"`
 }
 
 // FilterOp 是一次滤镜操作。
@@ -35,16 +46,32 @@ pub type FilterOp struct {
 	pub Param float32
 }
 
-// Editor 是标注/滤镜编辑器，支持撤销重做。
-// 每次编辑前把当前帧快照压入 undo 栈，保证撤销精确回到上一步像素。
+// OpShape / OpFilter 统一操作类型：形状（含 text/badge）或滤镜。
+const (
+	pub OpShape  = 0
+	pub OpFilter = 1
+)
+
+// EditOp 统一编辑操作：撤销/重做/橡皮擦/裁剪按此序列重放。
+pub type EditOp struct {
+	pub Kind   int
+	pub Shape  Shape
+	pub Filter FilterOp
+}
+
+// Editor 是标注/滤镜编辑器，支持撤销重做、橡皮擦（删形状）、清除标注与裁剪。
+// 实现：base（初始图）+ ops（统一操作序列）双轨——Current 是像素结果，ops 可
+// 重放重建（删除某个形状 / 裁剪画布后必须重放，因为滤镜烙在像素上无法逆向）。
 pub type Editor struct {
 	pub Mu      sync.Mutex
 	pub Current *image.RGBA
-	undo    []*image.RGBA
-	redo    []*image.RGBA
-	pub Shapes  []Shape
-	pub Filters []FilterOp
-	rev     atomic.Uint64 // 每次编辑成功自增，供 OCR 缓存判定图像是否变化
+	base        *image.RGBA
+	ops         []EditOp
+	undo        []*image.RGBA
+	undoOps     []int // 每个 undo 快照对应的 ops 长度
+	redo        []*image.RGBA
+	redoOps     []int
+	rev         atomic.Uint64 // 每次编辑成功自增，供 OCR 缓存判定图像是否变化
 }
 
 // Revision 返回当前工作图版本号；图像未变时 OCR 结果可直接复用。
@@ -55,7 +82,8 @@ pub func NewEditor(src *image.RGBA) *Editor {
 	if src == nil {
 		return &Editor{}
 	}
-	return &Editor{Current: cloneRGBA(src)}
+	c := cloneRGBA(src)
+	return &Editor{Current: c, base: cloneRGBA(src)}
 }
 
 func cloneRGBA(src *image.RGBA) *image.RGBA {
@@ -75,13 +103,61 @@ func (e *Editor) pushUndo() {
 		return
 	}
 	e.undo = append(e.undo, cloneRGBA(e.Current))
+	e.undoOps = append(e.undoOps, len(e.ops))
 	if len(e.undo) > 40 {
 		e.undo = e.undo[1:]
+		e.undoOps = e.undoOps[1:]
 	}
 	e.redo = nil
+	e.redoOps = nil
 }
 
-// DrawAnnotations 追加一批标注并渲染到当前工作图。
+// applyOp 把一条操作烙到 img 上（重放/预览共用；img 需为紧凑或可写回缓冲）。
+func applyOp(img *image.RGBA, op EditOp) error {
+	switch op.Kind {
+	case OpShape:
+		s := op.Shape
+		switch s.Type {
+		case "text":
+			return rb.DrawTextAnnot(img, int(deref(s.X)), int(deref(s.Y)), s.Text, s.FontSize, s.Color, s.BG)
+		case "badge":
+			return rb.DrawBadgeAnnot(img, deref(s.X), deref(s.Y), s.Radius, s.Num, s.Color, s.TextColor)
+		default:
+			data, err := json.Marshal([]Shape{s})
+			if err != nil {
+				return err
+			}
+			return rb.DrawAnnotations(img, string(data))
+		}
+	case OpFilter:
+		return rb.ApplyFilter(img, op.Filter.Rect, op.Filter.Kind, op.Filter.Param)
+	}
+	return nil
+}
+
+func deref(p *float64) float64 {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+// rerenderLocked 从 base 重放全部操作，重建 Current（调用方需持锁）。
+func (e *Editor) rerenderLocked() error {
+	if e.base == nil {
+		return nil
+	}
+	img := cloneRGBA(e.base)
+	for _, op := range e.ops {
+		if err := applyOp(img, op); err != nil {
+			return err
+		}
+	}
+	e.Current = img
+	return nil
+}
+
+// DrawAnnotations 追加一批几何标注并渲染到当前工作图。
 pub func (e *Editor) DrawAnnotations(Shapes []Shape) error {
 	if len(Shapes) == 0 {
 		return nil
@@ -91,7 +167,18 @@ pub func (e *Editor) DrawAnnotations(Shapes []Shape) error {
 	if e.Current == nil {
 		return errors.New("编辑器无图像")
 	}
-	data, err := json.Marshal(Shapes)
+	// text/badge 走专用方法（DrawText/DrawBadge），几何通道只接受纯形状。
+	var geo []Shape
+	for _, s := range Shapes {
+		if s.Type == "text" || s.Type == "badge" {
+			continue
+		}
+		geo = append(geo, s)
+	}
+	if len(geo) == 0 {
+		return nil
+	}
+	data, err := json.Marshal(geo)
 	if err != nil {
 		return err
 	}
@@ -100,9 +187,213 @@ pub func (e *Editor) DrawAnnotations(Shapes []Shape) error {
 		// 渲染失败时回滚
 		e.Current = e.undo[len(e.undo)-1]
 		e.undo = e.undo[:len(e.undo)-1]
+		e.undoOps = e.undoOps[:len(e.undoOps)-1]
 		return err
 	}
-	e.Shapes = append(e.Shapes, Shapes...)
+	for _, s := range Shapes {
+		e.ops = append(e.ops, EditOp{Kind: OpShape, Shape: s})
+	}
+	e.rev.Add(1)
+	return nil
+}
+
+// DrawText 绘制一行文字标注（x/y 为文字左上角），撤销栈与操作历史同步。
+pub func (e *Editor) DrawText(x, y int, text string, size float64, colorHex, bg string) error {
+	if text == "" {
+		return nil
+	}
+	e.Mu.Lock()
+	defer e.Mu.Unlock()
+	if e.Current == nil {
+		return errors.New("编辑器无图像")
+	}
+	e.pushUndo()
+	s := Shape{Type: "text", X: F(float64(x)), Y: F(float64(y)), Text: text, FontSize: size, Color: colorHex, BG: bg}
+	if err := applyOp(e.Current, EditOp{Kind: OpShape, Shape: s}); err != nil {
+		e.Current = e.undo[len(e.undo)-1]
+		e.undo = e.undo[:len(e.undo)-1]
+		e.undoOps = e.undoOps[:len(e.undoOps)-1]
+		return err
+	}
+	e.ops = append(e.ops, EditOp{Kind: OpShape, Shape: s})
+	e.rev.Add(1)
+	return nil
+}
+
+// DrawBadge 绘制序号徽章（cx/cy 圆心），撤销栈与操作历史同步。
+pub func (e *Editor) DrawBadge(cx, cy, radius float64, num int, colorHex, textColor string) error {
+	e.Mu.Lock()
+	defer e.Mu.Unlock()
+	if e.Current == nil {
+		return errors.New("编辑器无图像")
+	}
+	e.pushUndo()
+	s := Shape{Type: "badge", X: F(cx), Y: F(cy), Radius: radius, Num: num, Color: colorHex, TextColor: textColor}
+	if err := applyOp(e.Current, EditOp{Kind: OpShape, Shape: s}); err != nil {
+		e.Current = e.undo[len(e.undo)-1]
+		e.undo = e.undo[:len(e.undo)-1]
+		e.undoOps = e.undoOps[:len(e.undoOps)-1]
+		return err
+	}
+	e.ops = append(e.ops, EditOp{Kind: OpShape, Shape: s})
+	e.rev.Add(1)
+	return nil
+}
+
+// shapeBBox 形状包围盒（橡皮擦命中测试用），含笔宽外扩。
+func shapeBBox(s Shape) image.Rectangle {
+	const inf = 1e9
+	x0, y0, x1, y1 := inf, inf, -inf, -inf
+	add := func(l, t, r, b float64) {
+		x0 = math.Min(x0, l)
+		y0 = math.Min(y0, t)
+		x1 = math.Max(x1, r)
+		y1 = math.Max(y1, b)
+	}
+	switch s.Type {
+	case "rect", "ellipse":
+		add(deref(s.X), deref(s.Y), deref(s.X)+deref(s.Width), deref(s.Y)+deref(s.Height))
+	case "line", "arrow":
+		add(math.Min(deref(s.X1), deref(s.X2)), math.Min(deref(s.Y1), deref(s.Y2)),
+			math.Max(deref(s.X1), deref(s.X2)), math.Max(deref(s.Y1), deref(s.Y2)))
+	case "brush":
+		for _, p := range s.Points {
+			add(p[0], p[1], p[0], p[1])
+		}
+	case "text":
+		// 估算宽高：CJK 全角 ≈ 1em，ASCII ≈ 0.55em
+		ems := 0.0
+		for _, c := range s.Text {
+			if c < 0x2E80 {
+				ems += 0.55
+			} else {
+				ems += 1.0
+			}
+		}
+		fs := s.FontSize
+		if fs <= 0 {
+			fs = 22
+		}
+		add(deref(s.X), deref(s.Y), deref(s.X)+ems*fs, deref(s.Y)+fs*1.6)
+	case "badge":
+		r := s.Radius
+		if r <= 0 {
+			r = 16
+		}
+		add(deref(s.X)-r, deref(s.Y)-r, deref(s.X)+r, deref(s.Y)+r)
+	}
+	if x1 < x0 {
+		return image.Rectangle{}
+	}
+	pad := deref(s.Stroke) / 2
+	if s.Type == "text" || s.Type == "badge" {
+		pad = 2
+	}
+	return image.Rect(int(x0-pad)-1, int(y0-pad)-1, int(x1+pad)+2, int(y1+pad)+2)
+}
+
+// EraseAt 删除最上层命中 (x,y) 的形状标注（滤镜不删），成功返回 true。
+// 像素级实现：从 base 重放（跳过被删形状）。
+pub func (e *Editor) EraseAt(x, y int) bool {
+	e.Mu.Lock()
+	defer e.Mu.Unlock()
+	if e.base == nil {
+		return false
+	}
+	pt := image.Pt(x, y)
+	for i := len(e.ops) - 1; i >= 0; i-- {
+		if e.ops[i].Kind != OpShape {
+			continue
+		}
+		bb := shapeBBox(e.ops[i].Shape)
+		if pt.X >= bb.Min.X && pt.X < bb.Max.X && pt.Y >= bb.Min.Y && pt.Y < bb.Max.Y {
+			e.pushUndo()
+			e.ops = append(e.ops[:i], e.ops[i+1:]...)
+			_ = e.rerenderLocked()
+			e.rev.Add(1)
+			return true
+		}
+	}
+	return false
+}
+
+// ClearAnnotations 清除全部形状标注（滤镜保留），返回删除数量。
+pub func (e *Editor) ClearAnnotations() int {
+	e.Mu.Lock()
+	defer e.Mu.Unlock()
+	if e.base == nil {
+		return 0
+	}
+	n := 0
+	for _, op := range e.ops {
+		if op.Kind == OpShape {
+			n++
+		}
+	}
+	if n == 0 {
+		return 0
+	}
+	e.pushUndo()
+	kept := e.ops[:0]
+	for _, op := range e.ops {
+		if op.Kind == OpShape {
+			continue
+		}
+		kept = append(kept, op)
+	}
+	e.ops = kept
+	_ = e.rerenderLocked()
+	e.rev.Add(1)
+	return n
+}
+
+// Crop 把画布裁剪到 rect（图像坐标），形状/滤镜坐标同步平移。
+pub func (e *Editor) Crop(rect image.Rectangle) error {
+	e.Mu.Lock()
+	defer e.Mu.Unlock()
+	if e.base == nil {
+		return errors.New("编辑器无图像")
+	}
+	r := rect.Intersect(e.base.Bounds())
+	if r.Dx() < 4 || r.Dy() < 4 {
+		return errors.New("裁剪区域过小")
+	}
+	e.pushUndo()
+	// base 裁剪
+	cropped := image.NewRGBA(image.Rect(0, 0, r.Dx(), r.Dy()))
+	for y := 0; y < r.Dy(); y++ {
+		copy(cropped.Pix[y*cropped.Stride:y*cropped.Stride+r.Dx()*4],
+			e.base.Pix[(r.Min.Y+y)*e.base.Stride+r.Min.X*4:(r.Min.Y+y)*e.base.Stride+r.Max.X*4])
+	}
+	e.base = cropped
+	// 操作坐标平移
+	dx, dy := float64(-r.Min.X), float64(-r.Min.Y)
+	for i := range e.ops {
+		if e.ops[i].Kind == OpFilter {
+			rect2 := e.ops[i].Filter.Rect.Add(image.Pt(r.Min.X*-1, r.Min.Y*-1))
+			e.ops[i].Filter.Rect = rect2
+			continue
+		}
+		s := &e.ops[i].Shape
+		shiftP := func(p *float64) {
+			if p != nil {
+				*p += dx
+			}
+		}
+		shiftP(s.X)
+		shiftP(s.Y)
+		shiftP(s.X1)
+		shiftP(s.Y1)
+		shiftP(s.X2)
+		shiftP(s.Y2)
+		for j := range s.Points {
+			s.Points[j][0] += dx
+			s.Points[j][1] += dy
+		}
+	}
+	if err := e.rerenderLocked(); err != nil {
+		return err
+	}
 	e.rev.Add(1)
 	return nil
 }
@@ -118,9 +409,10 @@ pub func (e *Editor) ApplyFilter(rect image.Rectangle, Kind int, param float32) 
 	if err := rb.ApplyFilter(e.Current, rect, Kind, param); err != nil {
 		e.Current = e.undo[len(e.undo)-1]
 		e.undo = e.undo[:len(e.undo)-1]
+		e.undoOps = e.undoOps[:len(e.undoOps)-1]
 		return err
 	}
-	e.Filters = append(e.Filters, FilterOp{Rect: rect, Kind: Kind, Param: param})
+	e.ops = append(e.ops, EditOp{Kind: OpFilter, Filter: FilterOp{Rect: rect, Kind: Kind, Param: param}})
 	e.rev.Add(1)
 	return nil
 }
@@ -148,14 +440,11 @@ pub func (e *Editor) Undo() bool {
 		return false
 	}
 	e.redo = append(e.redo, cloneRGBA(e.Current))
+	e.redoOps = append(e.redoOps, len(e.ops))
 	e.Current = e.undo[len(e.undo)-1]
+	e.ops = e.ops[:e.undoOps[len(e.undoOps)-1]]
 	e.undo = e.undo[:len(e.undo)-1]
-	if len(e.Shapes) > 0 {
-		e.Shapes = e.Shapes[:len(e.Shapes)-1]
-	}
-	if len(e.Filters) > 0 {
-		e.Filters = e.Filters[:len(e.Filters)-1]
-	}
+	e.undoOps = e.undoOps[:len(e.undoOps)-1]
 	e.rev.Add(1)
 	return true
 }
@@ -168,8 +457,11 @@ pub func (e *Editor) Redo() bool {
 		return false
 	}
 	e.undo = append(e.undo, cloneRGBA(e.Current))
+	e.undoOps = append(e.undoOps, len(e.ops))
 	e.Current = e.redo[len(e.redo)-1]
+	e.ops = e.ops[:e.redoOps[len(e.redoOps)-1]]
 	e.redo = e.redo[:len(e.redo)-1]
+	e.redoOps = e.redoOps[:len(e.redoOps)-1]
 	e.rev.Add(1)
 	return true
 }

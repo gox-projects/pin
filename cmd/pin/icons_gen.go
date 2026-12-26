@@ -24,6 +24,13 @@ var iconsSVG = map[string]string{
 	"blur":    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 C12 3 5.5 11 5.5 15.5 A6.5 6.5 0 0 0 18.5 15.5 C18.5 11 12 3 12 3 Z"/></svg>`,
 	"text":    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round"><path d="M6 6 L18 6 M12 6 L12 15 M6 20 L10 20 M14 20 L18 20"/></svg>`,
 
+	// ---- 标注三件套 / 裁剪 / 清除 ----
+	"textann": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M7 9.5 L17 9.5 M12 9.5 L12 15"/></svg>`,
+	"badge":   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M10 8.8 L12.2 7.6 L12.2 16.2"/></svg>`,
+	"eraser":  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 19 L4.8 15.3 A2 2 0 0 1 4.8 13.9 L13 5.7 A2 2 0 0 1 15.8 5.7 L19.5 9.4 A2 2 0 0 1 19.5 12.2 L12.7 19 Z"/><path d="M10.5 9.5 L15.5 14.5 M8.5 19 L19.5 19"/></svg>`,
+	"crop":    `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3 L7 17 A2 2 0 0 0 9 19 L21 19"/><path d="M3 7 L17 7 A2 2 0 0 1 19 9 L19 21"/></svg>`,
+	"clear":   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5 L15 5 L16 8 L8 8 Z"/><path d="M6 8 L18 8 M8.5 8 L9.5 19.5 A1.5 1.5 0 0 0 11 21 L13 21 A1.5 1.5 0 0 0 14.5 19.5 L15.5 8"/></svg>`,
+
 	// ---- 撤销 / 重做 ----
 	"undo": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5 L4 9 L8 13"/><path d="M4 9 L14 9 A5 5 0 0 1 14 19 L10 19"/></svg>`,
 	"redo": `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M16 5 L20 9 L16 13"/><path d="M20 9 L10 9 A5 5 0 0 0 10 19 L14 19"/></svg>`,

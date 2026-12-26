@@ -54,7 +54,7 @@ func spawnWarm(Kind string) *warmChild {
 	Cmd := exec.Command(selfBin(), "-mode="+Kind, "-standby=1")
 	Stdin, err := Cmd.StdinPipe()
 	if err != nil {
-		debugf("warm %s Stdin 管道失败: %v", Kind, err)
+		debugf("warm %s stdin 管道失败: %v", Kind, err)
 		return nil
 	}
 	stdout, err := Cmd.StdoutPipe()

@@ -112,7 +112,7 @@ func tbDragStart() {
 	tbDrag.Mu.Lock()
 	tbDrag.active, tbDrag.offX, tbDrag.offY = true, px-cx, py-cy
 	tbDrag.Mu.Unlock()
-	debugf("tb drag start Win=(%d,%d) cursor=(%d,%d)", px, py, cx, cy)
+	debugf("tb drag start win=(%d,%d) cursor=(%d,%d)", px, py, cx, cy)
 }
 
 // tbDragMove 拖动中：按屏幕坐标移动窗口；返回是否处于拖动。

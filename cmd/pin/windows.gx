@@ -270,6 +270,45 @@ func applyPinTextCommand(a *app.App, ev rb.InputEvent) bool {
 	return false
 }
 
+// applyEditorTextCommand 编辑器文字标注输入框的 IME/按键接线：
+// 输入框聚焦时接管输入；Enter 落墨、Esc 收起、Backspace 删字。
+func applyEditorTextCommand(a *app.App, ev rb.InputEvent) bool {
+	if !editorTextAt() {
+		return false
+	}
+	root := a.Instance().Root()
+	focused := widgets.FocusedInputIn(root)
+	if focused == nil {
+		return false
+	}
+	switch ev.Kind {
+	case "ime_commit":
+		if ev.Text != "" {
+			for _, r := range ev.Text {
+				widgets.InputChar(focused, r)
+			}
+			return true
+		}
+	case "backspace":
+		widgets.InputBackspace(focused)
+		return true
+	case "key":
+		if ev.Text == "Backspace" {
+			widgets.InputBackspace(focused)
+			return true
+		}
+		if ev.Text == "Return" || ev.Text == "Enter" {
+			editorTextCommit()
+			return true
+		}
+		if ev.Text == "Escape" {
+			setEditorTextAt(false)
+			return true
+		}
+	}
+	return false
+}
+
 // ---- 主进程全局输入：热键 / 取色 ----
 
 func armColorPicker() {
@@ -640,7 +679,7 @@ func openEditorProcess(shot *pin.Shot, px, py int) {
 		}
 	}
 	debugf("编辑器：冷启动")
-	Cmd := exec.Command(selfBin(), "-mode=Editor", "-image="+p,
+	Cmd := exec.Command(selfBin(), "-mode=editor", "-image="+p,
 		"-tool="+tool(), "-ocrlang="+ocrLang(),
 		"-color="+color(), "-stroke="+fmt.Sprint(stroke()),
 		"-mosaic="+fmt.Sprint(mosaic()), "-blur="+fmt.Sprint(blur()),
@@ -691,6 +730,7 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 	editorImagePath = imagePath
 	edGeom := geom
 	ed := pin.NewEditor(img)
+	editorImgWH.W, editorImgWH.H = iw, ih
 	// 显示图预缩放到显示尺寸再给 <img>（1:1 显示；GX <img> 自身缩放渲染会全黑）。
 	initImg := img
 	if geom.ImgW > 0 && geom.ImgH > 0 && (geom.ImgW != iw || geom.ImgH != ih) {
@@ -808,6 +848,28 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 	editorRef.Save = save
 	editorRef.Close = func() { _ = handle.Close() }
 	inputHit := rb.NewHitTranslator()
+	// placeTextInput 在点击点弹出文字标注输入框并聚焦（显示坐标）。
+	placeTextInput := func(dispX, dispY int) {
+		setEditorTextX(dispX)
+		setEditorTextY(dispY)
+		setEditorTextDraft("")
+		setEditorTextAt(true)
+		Win.Post(func() {
+			if r := a.Instance().Root(); r != nil {
+				widgets.Focus(findNode(r, "pin-editor-text-Input"))
+			}
+		})
+		_ = a.DrawNow()
+	}
+	placeBadge := func(ix, iy int) {
+		if err := ed.DrawBadge(float64(ix), float64(iy), 16, badgeNum(), color(), "#ffffff"); err != nil {
+			setStatusMsg("error", "序号标注失败: %v", err)
+			return
+		}
+		badgeNum(badgeNum() + 1)
+		refresh()
+		save()
+	}
 	Win.SetDispatcher(func(ev rb.InputEvent) {
 		root := a.Instance().Root()
 		if root == nil {
@@ -819,6 +881,10 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 			if consumed {
 				return
 			}
+		}
+		// 文字输入框聚焦时：IME/回退/回车交给输入框，回车落墨。
+		if applyEditorTextCommand(a, ev) {
+			return
 		}
 		// click 事件派发 onClick（对齐主窗口 wireMainDispatcher）。
 		if ev.Kind == "click" {
@@ -850,10 +916,34 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 		switch ev.Kind {
 		case "pointer_down":
 			debugf("editor ptr_down ev=(%v,%v) img=(%v,%v,%v,%v) -> imgpt=(%d,%d) tool=%s", ev.X, ev.Y, edGeom.ImgX, edGeom.ImgY, edGeom.ImgW, edGeom.ImgH, x, y, tool())
+			switch tool() {
+			case "text":
+				placeTextInput(int(ev.X), int(ev.Y))
+				return
+			case "badge":
+				placeBadge(x, y)
+				return
+			case "eraser":
+				drawing = true
+				if ed.EraseAt(x, y) {
+					refresh()
+				}
+				return
+			}
 			drawing, sx0, sy0 = true, x, y
 			lastPX, lastPY = x, y
 			pts = [][2]float64{{float64(x), float64(y)}}
 		case "pointer_move":
+			if tool() == "eraser" && drawing {
+				if absInt(x-lastPX)+absInt(y-lastPY) >= 2 && time.Since(lastPreviewAt) >= 16*time.Millisecond {
+					lastPX, lastPY = x, y
+					lastPreviewAt = time.Now()
+					if ed.EraseAt(x, y) {
+						refresh()
+					}
+				}
+				return
+			}
 			if drawing {
 				pts = append(pts, [2]float64{float64(x), float64(y)})
 				// 实时预览节流：位移 >= 3px 且距上次预览 >= 16ms（一帧）才更新。
@@ -902,12 +992,30 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 				}
 			}
 		case "pointer_up":
+			if tool() == "eraser" {
+				drawing = false
+				return
+			}
 			if !drawing {
 				return
 			}
 			drawing = false
 			clearPreview()
 			debugf("editor ptr_up imgpt=(%d,%d)-(%d,%d) tool=%s pts=%d", sx0, sy0, x, y, tool(), len(pts))
+			if tool() == "crop" {
+				r := image.Rect(minInt(sx0, x), minInt(sy0, y), maxInt(sx0, x)+1, maxInt(sy0, y)+1)
+				if r.Dx() < 8 || r.Dy() < 8 {
+					setStatusMsg("idle", "裁剪区域过小（至少 8×8）")
+					return
+				}
+				if editorApplyCrop(r) {
+					refresh()
+					save()
+					// 窗口随裁剪结果重排（泵线程内调用安全）。
+					_ = platform.WindowCtl.SetSize(editorRef.Geom.WinW, editorRef.Geom.WinH)
+				}
+				return
+			}
 			commitStroke(ed, tool(), color(), float64(stroke()), colorFmt(), mosaicSize, blurRadius,
 				sx0, sy0, x, y, pts)
 			refresh()
@@ -936,7 +1044,7 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 // Stdin 收 editorTrigger JSON 即加载图片、重设窗口几何并显示（毫秒级上屏）；
 // Esc/关闭按钮隐藏窗口回待命（stdout done），进程复用；Stdin EOF 退出。
 func runEditorStandby() {
-	bootStage("Editor-standby: begin")
+	bootStage("editor-standby: begin")
 	handle := app.Use(rb.NewBackend())
 	a, err := handle.Render(func() any { return EditorCanvas(scene.Props{}) }, app.WindowConfig{
 		Title: "Pin 标注", Width: 800, Height: 600, Hidden: true,
@@ -1045,6 +1153,7 @@ func runEditorStandby() {
 		}
 
 		newEd := pin.NewEditor(img)
+		editorImgWH.W, editorImgWH.H = iw2, ih2
 		Mu.Lock()
 		ed, edGeomV, iw, ih, imgPath = newEd, g, iw2, ih2, t.Image
 		drawing, sx0, sy0, lastPX, lastPY = false, 0, 0, 0, 0
@@ -1083,7 +1192,7 @@ func runEditorStandby() {
 		editorRef.Close = hideSession
 		editorImagePath = t.Image // 工具条「保存/复制路径」动作使用
 
-		bootStage("Editor-standby: session shown")
+		bootStage("editor-standby: session shown")
 		// 先显示再改几何：隐藏窗口上 resize 在 X11 会触发异步 XError（winit
 		// flush 时 panic）；显示后 resize 是常规窗口路径。几何统一路由到
 		// 事件泵线程（winit X11 禁止外部线程调窗口操作）。
@@ -1110,6 +1219,41 @@ func runEditorStandby() {
 	}
 
 	inputHit := rb.NewHitTranslator()
+	// placeTextInput 在点击点弹出文字标注输入框并聚焦（显示坐标）。
+	placeTextInput := func(dispX, dispY int) {
+		setEditorTextX(dispX)
+		setEditorTextY(dispY)
+		setEditorTextDraft("")
+		setEditorTextAt(true)
+		Win.Post(func() {
+			if r := a.Instance().Root(); r != nil {
+				widgets.Focus(findNode(r, "pin-editor-text-Input"))
+			}
+		})
+		_ = a.DrawNow()
+	}
+	placeBadge := func(ix, iy int) {
+		Mu.Lock()
+		e3 := ed
+		Mu.Unlock()
+		if e3 == nil {
+			return
+		}
+		if err := e3.DrawBadge(float64(ix), float64(iy), 16, badgeNum(), color(), "#ffffff"); err != nil {
+			setStatusMsg("error", "序号标注失败: %v", err)
+			return
+		}
+		badgeNum(badgeNum() + 1)
+		refresh()
+		if result := e3.Result(); result != nil {
+			if pngData, err := rb.EncodeCapturePNG(result); err == nil {
+				Mu.Lock()
+				p2 := imgPath
+				Mu.Unlock()
+				_ = os.WriteFile(p2, pngData, 0o644)
+			}
+		}
+	}
 	Win.SetDispatcher(func(ev rb.InputEvent) {
 		Mu.Lock()
 		e2, g2, iw2, ih2, path2 := ed, edGeomV, iw, ih, imgPath
@@ -1125,6 +1269,10 @@ func runEditorStandby() {
 			if consumed {
 				return
 			}
+		}
+		// 文字输入框聚焦时：IME/回退/回车交给输入框，回车落墨。
+		if applyEditorTextCommand(a, ev) {
+			return
 		}
 		if ev.Kind == "click" {
 			if n := findNode(root, ev.NodeID); n != nil {
@@ -1153,10 +1301,34 @@ func runEditorStandby() {
 		}
 		switch ev.Kind {
 		case "pointer_down":
+			switch tool() {
+			case "text":
+				placeTextInput(int(ev.X), int(ev.Y))
+				return
+			case "badge":
+				placeBadge(x, y)
+				return
+			case "eraser":
+				drawing = true
+				if e2.EraseAt(x, y) {
+					refresh()
+				}
+				return
+			}
 			drawing, sx0, sy0 = true, x, y
 			lastPX, lastPY = x, y
 			pts = [][2]float64{{float64(x), float64(y)}}
 		case "pointer_move":
+			if tool() == "eraser" && drawing {
+				if absInt(x-lastPX)+absInt(y-lastPY) >= 2 && time.Since(lastPreviewAt) >= 16*time.Millisecond {
+					lastPX, lastPY = x, y
+					lastPreviewAt = time.Now()
+					if e2.EraseAt(x, y) {
+						refresh()
+					}
+				}
+				return
+			}
 			if drawing {
 				pts = append(pts, [2]float64{float64(x), float64(y)})
 				if absInt(x-lastPX)+absInt(y-lastPY) >= 3 && time.Since(lastPreviewAt) >= 16*time.Millisecond {
@@ -1208,11 +1380,33 @@ func runEditorStandby() {
 				}
 			}
 		case "pointer_up":
+			if tool() == "eraser" {
+				drawing = false
+				return
+			}
 			if !drawing {
 				return
 			}
 			drawing = false
 			setPreviewOps("")
+			if tool() == "crop" {
+				r := image.Rect(minInt(sx0, x), minInt(sy0, y), maxInt(sx0, x)+1, maxInt(sy0, y)+1)
+				if r.Dx() < 8 || r.Dy() < 8 {
+					setStatusMsg("idle", "裁剪区域过小（至少 8×8）")
+					return
+				}
+				if editorApplyCrop(r) {
+					refresh()
+					// Mu 保护下同步会话几何（裁剪改变了 iw/ih 与显示几何）。
+					Mu.Lock()
+					edGeomV = editorRef.Geom
+					iw, ih = editorImgW(), editorImgH()
+					Mu.Unlock()
+					// 窗口重排在泵线程内安全。
+					_ = platform.WindowCtl.SetSize(editorRef.Geom.WinW, editorRef.Geom.WinH)
+				}
+				return
+			}
 			commitStroke(e2, tool(), color(), float64(stroke()), colorFmt(), mosaic(), blur(),
 				sx0, sy0, x, y, pts)
 			refresh()
@@ -1403,7 +1597,7 @@ func runPinWindow(imagePath, id string, x, y, w, h int) {
 		fmt.Fprintln(os.Stderr, "贴图读取失败:", err)
 		os.Exit(1)
 	}
-	bootStage("pin-win: image dataURI Ready")
+	bootStage("pin-win: image dataURI ready")
 	handle := app.Use(rb.NewBackend())
 	a, err := handle.Render(func() any { return PinCanvas(scene.Props{"uri": uri}) }, app.WindowConfig{
 		Title: "Pin 贴图", Width: w, Height: h, X: x, Y: y,

@@ -75,6 +75,14 @@ func shapePreviewOps(t, clr string, sw float64, x0, y0, x1, y1 int, pts [][2]flo
 			W: round2(math.Abs(cx1 - cx0)), H: round2(math.Abs(cy1 - cy0)),
 			Stroke: clr, StrokeWidth: float32(fw),
 		}}
+	case "crop":
+		// 裁剪选框：主题色实线，比形状描边略粗。
+		return []canvas.Op{{
+			Kind: canvas.OpRect,
+			X:    round2(math.Min(cx0, cx1)), Y: round2(math.Min(cy0, cy1)),
+			W: round2(math.Abs(cx1 - cx0)), H: round2(math.Abs(cy1 - cy0)),
+			Stroke: "#0a84ff", StrokeWidth: float32(fw + 1),
+		}}
 	case "ellipse":
 		// SVG 椭圆的 4 段三次贝塞尔近似（kappa 0.5523），描边不填充。
 		rx, ry := math.Abs(cx1-cx0)/2, math.Abs(cy1-cy0)/2

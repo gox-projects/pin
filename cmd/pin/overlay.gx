@@ -47,6 +47,17 @@ pub func EditorCanvas(props scene.Props) *scene.Instance {
                 if editorPanel == "ocr" {
                     <EditorPanel Kind="ocr"/>
                 }
+                if editorTextAt {
+                    <div position="absolute" left={fmt.sprint(editorTextX)} top={fmt.sprint(editorTextY)} bg="#1c1c1eee" border="#0a84ff" border-width="1" border-radius="8" corner-style={cornerStyle} flex-direction="row" align-Items="center" padding="5" gap="5">
+                        {EditorTextInput()}
+                        <div gx-role="button" cursor="pointer" onClick={() => barAct("text_commit")} bg={cAccent} height="26" padding="0 10" border-radius="6" corner-style={cornerStyle} flex-direction="column" align-Items="center" justify-content="center">
+                            <span color="#ffffff" font-size="11" weight="bold">确定</span>
+                        </div>
+                        <div gx-role="button" cursor="pointer" onClick={() => barAct("text_cancel")} bg={cSurface} border={cLine} border-width="1" height="26" padding="0 10" border-radius="6" corner-style={cornerStyle} flex-direction="column" align-Items="center" justify-content="center">
+                            <span color={cText2} font-size="11">取消</span>
+                        </div>
+                    </div>
+                }
                 <div position="absolute" left={fmt.sprint(barX)} top={fmt.sprint(barY)} width={fmt.sprint(barW)} height={fmt.sprint(barH)} bg="#1c1c1eee" border="#ffffff2e" border-width="1" border-radius="10" corner-style={cornerStyle} flex-direction="row" align-Items="center" padding="0 10" gap="4">
                     <For each={barItems} key={(it BarItem) => it.ID}>{(it BarItem) => <BarCell item={it}/>}</For>
                 </div>
