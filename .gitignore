@@ -1,0 +1,21 @@
+# gox dist 镜像与最终产物
+/gxdist/
+/dist/
+
+# GX 转译产物（真源为 cmd/pin/*.gx，手写 .go 不忽略）
+/cmd/pin/app.go
+/cmd/pin/state.go
+/cmd/pin/widgets.go
+/cmd/pin/stage.go
+/cmd/pin/actions.go
+/cmd/pin/overlay.go
+
+# 验证输出
+/verify/pin.png
+
+# 运行期临时文件
+*.log
+*.tmp
+*.test
+/pin
+/pin.exe

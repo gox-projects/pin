@@ -1,0 +1,54 @@
+// widgets.gx —— Pin 的小组件：工具按钮、分区标题、截图历史行、贴图行。
+package main
+
+import (
+    scene "github.com/robertpanvip/gox-core/runtime/scene"
+    "fmt"
+)
+
+func SectionLabel(props scene.Props) *scene.Instance {
+    let text = scene.get[string](props, "text")()
+    return <span color={C_TEXT2} font-size="11" weight="bold" letter-spacing="0.6">{text}</span>
+}
+
+func ToolButton(props scene.Props) *scene.Instance {
+    let id = scene.get[string](props, "id")()
+    let label = scene.get[string](props, "label")()
+    let active = tool == id
+    return <div gx-role="button" cursor="pointer" onClick={() => SetTool(id)} bg={PickStr(active, C_ACCENT_DIM, C_SURFACE)} border={PickStr(active, C_ACCENT + "80", C_LINE)} border-width="1" border-radius={R_SMALL} corner-style={SQUI} height="28" padding="0 10" flex-direction="row" align-items="center" gap="6" width="100%">
+        <span bg={PickStr(active, C_ACCENT, C_TEXT3)} width="6" height="6" border-radius="999"/>
+        <span color={PickStr(active, C_TEXT, C_TEXT2)} font-size="12" weight={PickStr(active, "bold", "normal")}>{label}</span>
+    </div>
+}
+
+func ActionButton(props scene.Props) *scene.Instance {
+    let label = scene.get[string](props, "label")()
+    let act = scene.get[string](props, "act")()
+    let primary = scene.get[bool](props, "primary")()
+    return <div gx-role="button" cursor="pointer" onClick={() => RunAction(act)} bg={PickStr(primary, C_ACCENT, C_SURFACE_2)} border={PickStr(primary, C_ACCENT, C_LINE)} border-width="1" height="28" border-radius={R_SMALL} corner-style={SQUI} padding="0 12" flex-direction="column" align-items="center" justify-content="center">
+        <span color={PickStr(primary, "#ffffff", C_TEXT)} font-size="12" weight="bold">{label}</span>
+    </div>
+}
+
+func ShotRow(props scene.Props) *scene.Instance {
+    let item = scene.get[ShotInfo](props, "item")()
+    return <div gx-role="button" cursor="pointer" onClick={() => OpenHistory(item.ID)} bg={C_SURFACE} border={C_LINE} border-width="1" border-radius={R_SMALL} corner-style={SQUI} padding="8 10" flex-direction="row" align-items="center" justify-content="space-between" width="100%">
+        <div flex-direction="column" gap="2">
+            <span color={C_TEXT} font-size="11" weight="bold">{fmt.sprint(item.Source, " · ", item.Width, "×", item.Height)}</span>
+            <span color={C_TEXT3} font-size="10">{item.Time}</span>
+        </div>
+        <span color={C_ACCENT} font-size="10" weight="bold">打开</span>
+    </div>
+}
+
+func PinRow(props scene.Props) *scene.Instance {
+    let id = scene.get[string](props, "id")()
+    let item = scene.get[PinInfo](props, "item")()
+    return <div gx-role="button" cursor="pointer" onClick={() => FocusPin(id)} bg={C_SURFACE} border={C_LINE} border-width="1" border-radius={R_SMALL} corner-style={SQUI} padding="8 10" flex-direction="row" align-items="center" justify-content="space-between" width="100%">
+        <div flex-direction="column" gap="2">
+            <span color={C_TEXT} font-size="11" weight="bold">{fmt.sprint("Pin #", item.Z, " · ", item.Width, "×", item.Height)}</span>
+            <span color={C_TEXT3} font-size="10">{item.Title}</span>
+        </div>
+        <span color={C_GREEN} font-size="10" weight="bold">置顶</span>
+    </div>
+}

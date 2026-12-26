@@ -1,0 +1,30 @@
+// actions.gx —— GX 侧动作派发：把界面点击转成 signal 更新与桥接引擎调用。
+package main
+
+import (
+    "fmt"
+)
+
+func SetTool(id string) {
+    setTool(id)
+    setStatus(fmt.sprint("工具: ", id))
+}
+
+func SetColorFmt(f int) {
+    setColorFmt(f)
+    RefreshColor()
+}
+
+func SetRecFormat(f string) { setRecFormat(f) }
+
+func RunAction(act string) {
+    DoAction(act)
+}
+
+func OpenHistory(id string) {
+    RestoreHistory(id)
+}
+
+func FocusPin(id string) {
+    BringPinFront(id)
+}

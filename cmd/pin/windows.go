@@ -1,0 +1,686 @@
+package main
+
+// windows.go —— Pin 的真实桌面窗口与多进程装配。
+//
+// Rust 后端每窗独立 winit EventLoop（同进程创建第二窗会 panic），
+// 因此按 PixPin 的形态采用「主进程 + 独立功能窗口进程」：
+//   - main（本进程）：主面板 + 全局输入（热键/取色）+ 截图历史与贴图管理；
+//   - overlay 子进程：全屏透明框选覆盖层，拖拽完成把物理坐标写入 JSON 退出；
+//   - editor 子进程：标注编辑器（矩形/椭圆/直线/箭头/画笔/滤镜/取色/撤销）；
+//   - pin 子进程：桌面贴图（透明无边框置顶 + 区域穿透 + 拖拽移动）。
+// 每个进程只渲染一扇窗口，完全符合后端单窗约束，且窗口崩溃互相隔离。
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"image"
+	"image/png"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	rb "github.com/gox-projects/gox-backend/rust/go"
+	"github.com/robertpanvip/gox-core/platform"
+	"github.com/robertpanvip/gox-core/runtime/app"
+	scene "github.com/robertpanvip/gox-core/runtime/scene"
+	"github.com/robertpanvip/gox-core/widgets"
+
+	"github.com/gox-projects/pin/internal/pin"
+)
+
+var (
+	cursorMu       sync.Mutex
+	cursorX        int
+	cursorY        int
+	pickArmed      bool
+	overlayRunning atomic.Bool
+)
+
+func cursorPos() (int, int) {
+	cursorMu.Lock()
+	defer cursorMu.Unlock()
+	return cursorX, cursorY
+}
+
+func selfBin() string {
+	if p, err := os.Executable(); err == nil {
+		return p
+	}
+	return os.Args[0]
+}
+
+func debugf(format string, args ...any) {
+	if os.Getenv("PIN_DEBUG") != "" {
+		fmt.Printf("[pin] "+format+"\n", args...)
+	}
+}
+
+// ---- 主进程 ----
+
+func runDesktop(build func() any) {
+	e := eng()
+	handle := app.Use(rb.NewBackend())
+	e.host = handle
+	mainApp, err := handle.Render(build, app.WindowConfig{
+		Title: "Pin · 屏幕捕捉与标注", Width: 1100, Height: 740,
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "主窗口启动失败:", err)
+		os.Exit(1)
+	}
+	e.main = mainApp
+	e.win = handle.WindowOf(mainApp).(*rb.Window)
+	wireMainDispatcher()
+
+	if traySupported() {
+		_ = e.input.SetupTray("Pin", []platform.MenuItem{
+			{ID: "pin-region", Label: "框选截图 (F1)", Accelerator: "F1", OnClick: beginRegionSelect},
+			{ID: "pin-window", Label: "窗口截图 (F2)", Accelerator: "F2", OnClick: shotWindowUnderCursor},
+			{ID: "pin-full", Label: "全屏截图 (F3)", Accelerator: "F3", OnClick: func() { DoAction("shot_full") }},
+			{ID: "pin-picker", Label: "屏幕取色 (F4)", Accelerator: "F4", OnClick: armColorPicker},
+			{ID: "pin-record", Label: "开始/停止录屏 (F5)", Accelerator: "F5", OnClick: toggleRecord},
+			{ID: "pin-sep", Separator: true},
+			{ID: "pin-exit", Label: "退出", OnClick: func() { _ = handle.Close() }},
+		}, func() { _ = e.main.DrawNow() })
+	}
+
+	e.input.SetHandler(onGlobalInput)
+	if err := e.input.Start(); err == nil {
+		go func() {
+			for {
+				e.input.Pump()
+				time.Sleep(16 * time.Millisecond)
+			}
+		}()
+	} else {
+		debugf("全局输入不可用: %v", err)
+		setStatusMsg("error", "全局输入不可用（需权限）: %v", err)
+	}
+
+	_ = handle.Run()
+	e.input.Stop()
+	e.input.UnregisterHotkeys()
+	e.input.DestroyTray()
+}
+
+func wireMainDispatcher() {
+	e := eng()
+	inputHit := rb.NewHitTranslator()
+	e.win.SetDispatcher(func(ev rb.InputEvent) {
+		if os.Getenv("PIN_DEBUG") != "" && ev.Kind == "click" {
+			debugf("click node=%s x=%.1f y=%.1f", ev.NodeID, ev.X, ev.Y)
+		}
+		root := e.main.Instance().Root()
+		if root == nil {
+			return
+		}
+		if hit, ok := inputHit.ToInputHit(ev); ok {
+			if widgets.ApplyInputHit(root, hit) {
+				return
+			}
+		}
+		if applyPinTextCommand(e.main, ev) {
+			return
+		}
+		switch ev.Kind {
+		case "focus":
+			widgets.Focus(findNode(root, ev.NodeID))
+		case "click":
+			if n := findNode(root, ev.NodeID); n != nil {
+				widgets.Focus(n)
+				n.DispatchBubble("onClick", scene.EventContext{
+					Raw: "rust-pointer",
+					Synthetic: &scene.SyntheticEvent{
+						Type: scene.EvClick, NativeName: "onClick",
+						Target: n, CurrentTarget: n,
+						X: float64(ev.X), Y: float64(ev.Y),
+					},
+				})
+			}
+		}
+	})
+}
+
+func findNode(n *scene.Node, id string) *scene.Node {
+	if n == nil {
+		return nil
+	}
+	if n.ID.String() == id {
+		return n
+	}
+	for _, c := range n.Children {
+		if hit := findNode(c, id); hit != nil {
+			return hit
+		}
+	}
+	return nil
+}
+
+func applyPinTextCommand(a *app.App, ev rb.InputEvent) bool {
+	root := a.Instance().Root()
+	focused := widgets.FocusedInputIn(root)
+	if focused == nil {
+		return false
+	}
+	switch ev.Kind {
+	case "ime_commit":
+		if ev.Text != "" {
+			for _, r := range ev.Text {
+				widgets.InputChar(focused, r)
+			}
+			return true
+		}
+	case "backspace":
+		widgets.InputBackspace(focused)
+		return true
+	case "key":
+		if ev.Text == "Backspace" {
+			widgets.InputBackspace(focused)
+			return true
+		}
+		if ev.Text == "Return" || ev.Text == "Enter" {
+			generateQR()
+			return true
+		}
+	}
+	return false
+}
+
+// ---- 主进程全局输入：热键 / 取色 ----
+
+func armColorPicker() {
+	cursorMu.Lock()
+	pickArmed = true
+	cursorMu.Unlock()
+	setStatusMsg("idle", "取色模式：点击屏幕任意位置取色")
+}
+
+func onGlobalInput(ev pin.GlobalInputEvent) {
+	if overlayRunning.Load() {
+		return
+	}
+	debugf("global %s btn=%d at %d,%d key=%q", ev.Type, ev.Button, ev.X, ev.Y, ev.Key)
+	cursorMu.Lock()
+	if ev.X >= 0 && ev.Y >= 0 {
+		cursorX, cursorY = ev.X, ev.Y
+	}
+	armed := pickArmed
+	cursorMu.Unlock()
+
+	switch ev.Type {
+	case "mouse_down":
+		if armed && ev.Button == 0 {
+			cursorMu.Lock()
+			pickArmed = false
+			cursorMu.Unlock()
+			pickScreenColor(ev.X, ev.Y)
+		}
+	case "key_down":
+		switch ev.Key {
+		case "F1":
+			beginRegionSelect()
+		case "F2":
+			shotWindowUnderCursor()
+		case "F3":
+			DoAction("shot_full")
+		case "F4":
+			armColorPicker()
+		case "F5":
+			toggleRecord()
+		case "F6":
+			DoAction("pin_desktop")
+		}
+	}
+}
+
+func pickScreenColor(x, y int) {
+	shot, err := eng().capture.ScreenRect(x, y, 1, 1)
+	if err != nil {
+		setStatusMsg("error", "取色失败: %v", err)
+		return
+	}
+	hex, err := pin.PickColor(shot.Image, 0, 0, rb.ColorHex)
+	if err != nil {
+		setStatusMsg("error", "取色失败: %v", err)
+		return
+	}
+	val, _ := pin.PickColor(shot.Image, 0, 0, colorFmt())
+	hsl, _ := pin.PickColor(shot.Image, 0, 0, rb.ColorHSL)
+	hsv, _ := pin.PickColor(shot.Image, 0, 0, rb.ColorHSV)
+	setPickedColor(hex)
+	setPickRGB(val)
+	setPickHSL(hsl)
+	setPickHSV(hsv)
+	_ = platform.Clipboard.SetText(hex)
+	setStatusMsg("ok", "已取色 %s（已复制 HEX）", val)
+}
+
+// ---- 框选覆盖层（独立进程）----
+
+type regionResult struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+	W int `json:"w"`
+	H int `json:"h"`
+}
+
+func beginRegionSelect() {
+	if !overlayRunning.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer overlayRunning.Store(false)
+		out := filepath.Join(os.TempDir(), fmt.Sprintf("pin-region-%d.json", time.Now().UnixNano()))
+		defer os.Remove(out)
+		cmd := exec.Command(selfBin(), "-mode=overlay", "-out="+out)
+		if err := cmd.Run(); err != nil {
+			debugf("覆盖层进程退出: %v", err)
+		}
+		data, err := os.ReadFile(out)
+		if err != nil {
+			setStatusMsg("idle", "已取消框选")
+			return
+		}
+		var r regionResult
+		if err := json.Unmarshal(data, &r); err != nil || r.W < 4 || r.H < 4 {
+			setStatusMsg("idle", "选区过小，已取消")
+			return
+		}
+		shot, err := eng().capture.ScreenRect(r.X, r.Y, r.W, r.H)
+		if err != nil {
+			setStatusMsg("error", "区域抓屏失败: %v", err)
+			return
+		}
+		loadShot(shot)
+		openEditorProcess(shot)
+	}()
+}
+
+func runOverlay(outPath string) {
+	sc, err := pin.NewCaptureService("").PrimaryScreen()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "覆盖层无显示器:", err)
+		os.Exit(1)
+	}
+	handle := app.Use(rb.NewBackend())
+	_, err = handle.Render(func() any { return p_Overlay(scene.Props{}) }, app.WindowConfig{
+		Title: "Pin 框选", Width: sc.Bounds.Width, Height: sc.Bounds.Height,
+		X: sc.Bounds.X, Y: sc.Bounds.Y,
+		Decorated: app.NoDecorations(), Transparent: true, AlwaysOnTop: true,
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "覆盖层创建失败:", err)
+		os.Exit(1)
+	}
+	defer handle.Close()
+
+	var x0, y0, x1, y1 int
+	var dragging bool
+	setOvScreenW(sc.Bounds.Width)
+	setOvScreenH(sc.Bounds.Height)
+
+	inp := pin.NewInputService()
+	inp.SetHandler(func(ev pin.GlobalInputEvent) {
+		switch ev.Type {
+		case "mouse_down":
+			if ev.Button == 0 {
+				dragging = true
+				x0, y0, x1, y1 = ev.X, ev.Y, ev.X, ev.Y
+				updateOv(sc.Bounds, x0, y0, x1, y1)
+			}
+		case "mouse_move":
+			if dragging {
+				x1, y1 = ev.X, ev.Y
+				updateOv(sc.Bounds, x0, y0, x1, y1)
+			}
+		case "mouse_up":
+			if dragging && ev.Button == 0 {
+				dragging = false
+				x1, y1 = ev.X, ev.Y
+				x, y := minInt(x0, x1), minInt(y0, y1)
+				w, h := absInt(x1-x0), absInt(y1-y0)
+				if w >= 4 && h >= 4 {
+					b, _ := json.Marshal(regionResult{X: x, Y: y, W: w, H: h})
+					_ = os.WriteFile(outPath, b, 0o644)
+				}
+				_ = handle.Close()
+			}
+		case "key_down":
+			if ev.Key == "Escape" {
+				_ = handle.Close()
+			}
+		}
+	})
+	if err := inp.Start(); err != nil {
+		fmt.Fprintln(os.Stderr, "覆盖层全局输入失败:", err)
+		os.Exit(1)
+	}
+	defer inp.Stop()
+	go func() {
+		for {
+			inp.Pump()
+			time.Sleep(10 * time.Millisecond)
+		}
+	}()
+	_ = handle.Run()
+}
+
+func updateOv(b pin.Rect, x0, y0, x1, y1 int) {
+	ox, oy := x0-b.X, y0-b.Y
+	cx, cy := x1-b.X, y1-b.Y
+	setOvX(minInt(ox, cx))
+	setOvY(minInt(oy, cy))
+	setOvW(absInt(cx - ox))
+	setOvH(absInt(cy - oy))
+}
+
+// ---- 标注编辑器（独立进程）----
+
+func saveShotPNG(shot *pin.Shot) (string, error) {
+	e := eng()
+	p := filepath.Join(e.board.WorkDir(), fmt.Sprintf("pin_%d.png", time.Now().UnixNano()))
+	return e.capture.SavePNG(shot, p)
+}
+
+func loadImageRGBA(path string) (*image.RGBA, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	img, err := png.Decode(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	return pin.ToRGBA(img), nil
+}
+
+func openEditorProcess(shot *pin.Shot) {
+	p, err := saveShotPNG(shot)
+	if err != nil {
+		setStatusMsg("error", "保存截图失败: %v", err)
+		return
+	}
+	cmd := exec.Command(selfBin(), "-mode=editor", "-image="+p)
+	startDetached(cmd)
+	setStatusMsg("ok", "标注窗口已打开：拖拽绘制，Ctrl+Z 撤销，Esc 关闭")
+}
+
+func startDetached(cmd *exec.Cmd) {
+	if err := cmd.Start(); err != nil {
+		debugf("启动子进程失败: %v", err)
+		return
+	}
+	go func() { _ = cmd.Wait() }()
+}
+
+func runEditor(imagePath, toolName, clr string, sw, fmtColor, mosaicSize, blurRadius int) {
+	img, err := loadImageRGBA(imagePath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "读取图像失败:", err)
+		os.Exit(1)
+	}
+	iw, ih := img.Bounds().Dx(), img.Bounds().Dy()
+	sc, err := pin.NewCaptureService("").PrimaryScreen()
+	limitW, limitH := 1100, 720
+	if err == nil {
+		limitW, limitH = sc.Bounds.Width*85/100, sc.Bounds.Height*85/100
+	}
+	scale := 1.0
+	if float64(iw) > float64(limitW) {
+		scale = float64(limitW) / float64(iw)
+	}
+	if float64(ih)*scale > float64(limitH) {
+		scale = float64(limitH) / float64(ih)
+	}
+	w := maxInt(160, int(float64(iw)*scale))
+	h := maxInt(120, int(float64(ih)*scale))
+
+	ed := pin.NewEditor(img)
+	uri, _ := rgbaToDataURI(img)
+	setEditorURI(uri)
+	setEditorW(w)
+	setEditorH(h)
+	setTool(toolName)
+	setColor(clr)
+	setStroke(sw)
+	setColorFmt(fmtColor)
+	setMosaic(mosaicSize)
+	setBlur(blurRadius)
+
+	handle := app.Use(rb.NewBackend())
+	a, err := handle.Render(func() any { return p_EditorCanvas(scene.Props{}) }, app.WindowConfig{
+		Title: fmt.Sprintf("Pin 标注 · %d×%d（拖拽绘制 / Ctrl+Z 撤销 / Ctrl+S 保存 / Esc 关闭）", iw, ih),
+		Width: w, Height: h,
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "标注窗口创建失败:", err)
+		os.Exit(1)
+	}
+	defer handle.Close()
+	win := handle.WindowOf(a).(*rb.Window)
+
+	var drawing bool
+	var sx0, sy0 int
+	var pts [][2]float64
+	refresh := func() {
+		result := ed.Result()
+		if result == nil {
+			return
+		}
+		u, err := rgbaToDataURI(result)
+		if err != nil {
+			return
+		}
+		setEditorURI(u)
+		_ = a.DrawNow()
+	}
+	save := func() {
+		if result := ed.Result(); result != nil {
+			png, err := rb.EncodeCapturePNG(result)
+			if err == nil {
+				_ = os.WriteFile(imagePath, png, 0o644)
+			}
+		}
+	}
+	win.SetDispatcher(func(ev rb.InputEvent) {
+		x := int(float64(ev.X) * float64(iw) / float64(maxInt(1, w)))
+		y := int(float64(ev.Y) * float64(ih) / float64(maxInt(1, h)))
+		switch ev.Kind {
+		case "pointer_down":
+			drawing, sx0, sy0 = true, x, y
+			pts = [][2]float64{{float64(x), float64(y)}}
+		case "pointer_move":
+			if drawing {
+				pts = append(pts, [2]float64{float64(x), float64(y)})
+			}
+		case "pointer_up":
+			if !drawing {
+				return
+			}
+			drawing = false
+			commitStroke(ed, tool(), color(), float64(stroke()), colorFmt(), mosaicSize, blurRadius,
+				sx0, sy0, x, y, pts)
+			refresh()
+			save()
+		case "key":
+			if ev.Mods == "ctrl" && ev.Text == "z" {
+				if ed.Undo() {
+					refresh()
+					save()
+				}
+			} else if ev.Mods == "ctrl" && ev.Text == "s" {
+				save()
+				_ = platform.Clipboard.SetText(imagePath)
+			} else if ev.Text == "Escape" {
+				_ = handle.Close()
+			}
+		}
+	})
+	_ = handle.Run()
+}
+
+func commitStroke(ed *pin.Editor, t, clr string, sw float64, fmtColor, mosaicSize, blurRadius int,
+	x0, y0, x1, y1 int, pts [][2]float64) {
+	if t == "picker" {
+		if val, err := ed.ColorAt(x1, y1, fmtColor); err == nil {
+			hex, _ := ed.ColorAt(x1, y1, rb.ColorHex)
+			_ = platform.Clipboard.SetText(hex)
+			setPickedColor(hex)
+			setPickRGB(val)
+			setStatusMsg("ok", "已取色 %s", val)
+		}
+		return
+	}
+	if t == "mosaic" || t == "blur" || t == "spotlight" {
+		r := image.Rect(minInt(x0, x1), minInt(y0, y1), maxInt(x0, x1)+1, maxInt(y0, y1)+1)
+		if r.Dx() < 4 || r.Dy() < 4 {
+			return
+		}
+		kind, param := rb.FilterMosaic, float32(mosaicSize)
+		if t == "blur" {
+			kind, param = rb.FilterBlur, float32(blurRadius)
+		} else if t == "spotlight" {
+			kind, param = rb.FilterSpotlight, 0.7
+		}
+		if err := ed.ApplyFilter(r, kind, param); err != nil {
+			setStatusMsg("error", "滤镜失败: %v", err)
+		}
+		return
+	}
+	var shape pin.Shape
+	switch t {
+	case "rect":
+		shape = pin.RectShape(float64(minInt(x0, x1)), float64(minInt(y0, y1)),
+			float64(absInt(x1-x0)), float64(absInt(y1-y0)), sw, clr, false)
+	case "ellipse":
+		shape = pin.EllipseShape(float64(minInt(x0, x1)), float64(minInt(y0, y1)),
+			float64(absInt(x1-x0)), float64(absInt(y1-y0)), sw, clr, false)
+	case "line", "arrow":
+		shape = pin.LineShape(float64(x0), float64(y0), float64(x1), float64(y1), sw, clr, t == "arrow")
+	case "brush":
+		shape = pin.BrushShape(pts, sw, clr)
+	default:
+		return
+	}
+	if err := ed.DrawAnnotations([]pin.Shape{shape}); err != nil {
+		setStatusMsg("error", "标注失败: %v", err)
+	}
+}
+
+// ---- 桌面贴图（独立进程）----
+
+func pinShot(shot *pin.Shot) {
+	if shot == nil || shot.Image == nil {
+		return
+	}
+	e := eng()
+	uri, err := rgbaToDataURI(shot.Image)
+	if err != nil {
+		setStatusMsg("error", "贴图编码失败: %v", err)
+		return
+	}
+	_ = uri
+	p, err := saveShotPNG(shot)
+	if err != nil {
+		setStatusMsg("error", "贴图落盘失败: %v", err)
+		return
+	}
+	w, h := shot.Image.Bounds().Dx(), shot.Image.Bounds().Dy()
+	sc, err := e.capture.PrimaryScreen()
+	x, y := 80, 80
+	if err == nil {
+		x = sc.Bounds.X + 40 + 24*(len(e.pinWins)%6)
+		y = sc.Bounds.Y + 40 + 24*(len(e.pinWins)%6)
+	}
+	item := e.board.Add(pin.PinItem{
+		Title: shot.Title, PNGPath: p, X: x, Y: y, Width: w, Height: h,
+		Opacity: 0.96, AlwaysOnTop: true, Passthrough: true, Source: shot.Source,
+	})
+	e.pinWins[item.ID] = true
+	cmd := exec.Command(selfBin(), "-mode=pin", "-image="+p,
+		"-x="+strconv.Itoa(x), "-y="+strconv.Itoa(y),
+		"-w="+strconv.Itoa(w), "-h="+strconv.Itoa(h), "-id="+item.ID)
+	startDetached(cmd)
+	syncLists()
+	setStatusMsg("ok", "已贴图 %d×%d", w, h)
+}
+
+func runPinWindow(imagePath, id string, x, y, w, h int) {
+	uri, err := dataURIFromFile(imagePath)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "贴图读取失败:", err)
+		os.Exit(1)
+	}
+	handle := app.Use(rb.NewBackend())
+	a, err := handle.Render(func() any { return p_PinCanvas(scene.Props{"uri": uri}) }, app.WindowConfig{
+		Title: "Pin 贴图", Width: w, Height: h, X: x, Y: y,
+		Decorated: app.NoDecorations(), Transparent: true, AlwaysOnTop: true,
+		Opacity: 0.96,
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "贴图窗口创建失败:", err)
+		os.Exit(1)
+	}
+	defer handle.Close()
+	win := handle.WindowOf(a).(*rb.Window)
+	go func() {
+		time.Sleep(120 * time.Millisecond)
+		_ = win.SetMousePassthroughMode(rb.PassthroughRegion)
+	}()
+	var dragging bool
+	var dx, dy, bx, by int
+	win.SetDispatcher(func(ev rb.InputEvent) {
+		switch ev.Kind {
+		case "pointer_down":
+			px, py, _, _, err := platform.WindowCtl.GetBounds()
+			if err != nil {
+				return
+			}
+			dragging, dx, dy, bx, by = true, int(ev.X), int(ev.Y), px, py
+			_ = win.SetMousePassthroughMode(rb.PassthroughOff)
+		case "pointer_move":
+			if dragging {
+				_ = platform.WindowCtl.SetPosition(bx+int(ev.X)-dx, by+int(ev.Y)-dy)
+			}
+		case "pointer_up":
+			if dragging {
+				dragging = false
+				_ = win.SetMousePassthroughMode(rb.PassthroughRegion)
+			}
+		}
+	})
+	_ = handle.Run()
+}
+
+func dataURIFromFile(path string) (string, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(data), nil
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}

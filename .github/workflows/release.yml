@@ -1,0 +1,120 @@
+name: Build & Release Pin
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    name: 构建（${{ matrix.platform }}）
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x86_64
+            goos: linux
+            goarch: amd64
+          - os: windows-latest
+            platform: windows-x86_64
+            goos: windows
+            goarch: amd64
+          - os: macos-15-intel
+            platform: macos-aarch64
+            goos: darwin
+            goarch: arm64
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: pin
+      - uses: actions/checkout@v4
+        with:
+          repository: robertpanvip/gox-core
+          path: gox-core
+      - uses: actions/checkout@v4
+        with:
+          repository: gox-projects/gox-backend
+          path: gox-backend
+
+      - name: 安装 Linux 依赖
+        if: matrix.platform == 'linux-x86_64'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libglib2.0-dev libx11-dev libxtst-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: 下载预编译 Rust 静态库
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          asset="gxbackend-rust-${{ matrix.platform }}.tar.gz"
+          gh release download rust-prebuilt --repo gox-projects/gox-backend \
+            --pattern "$asset" --dir /tmp/pin-prebuilt
+          tar xzf "/tmp/pin-prebuilt/$asset" -C gox-backend
+          ls -lh gox-backend/rust/rust/target/release/libgxbackend_rust.a
+
+      - name: 构建 gox 编译器
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd gox-core && GOTOOLCHAIN=auto GOSUMDB=sum.golang.org go build -o /tmp/gox-pin ./cmd/gox)
+          echo "GOX_BIN=/tmp/gox-pin" >> "$GITHUB_ENV"
+
+      - name: 构建 Pin
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          GOX_BIN: /tmp/gox-pin
+        run: |
+          set -euo pipefail
+          if [ "${{ matrix.platform }}" = "macos-aarch64" ]; then
+            export CC="clang -arch arm64"
+            export CGO_CFLAGS="-arch arm64"
+            export CGO_LDFLAGS="-arch arm64"
+          fi
+          cd pin
+          bash build.sh
+
+      - name: 打包产物
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd pin/dist
+          if [ "${{ matrix.platform }}" = "windows-x86_64" ]; then
+            7z a -tzip "../../pin-${{ matrix.platform }}.zip" pin.exe
+          else
+            tar czf "../../pin-${{ matrix.platform }}.tar.gz" pin
+          fi
+          ls -lh ../../*pin-${{ matrix.platform }}.*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pin-${{ matrix.platform }}
+          path: pin-${{ matrix.platform }}.*
+
+  release:
+    name: 发布
+    needs: build
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: 创建 Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --title "${GITHUB_REF_NAME}" \
+            --notes "Pin — PixPin 类桌面截图 / 标注 / 贴图 / 取色 / 二维码 / 录屏工具（Linux / Windows / macOS arm64）" \
+            --repo "$GITHUB_REPOSITORY"

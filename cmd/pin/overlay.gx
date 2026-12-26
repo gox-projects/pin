@@ -1,0 +1,36 @@
+// overlay.gx —— 框选覆盖层与标注编辑器窗口场景。
+package main
+
+import (
+    scene "github.com/robertpanvip/gox-core/runtime/scene"
+    "fmt"
+)
+
+// Overlay 是全屏透明框选覆盖层（按下拖拽画选区，松开抓屏）。
+func Overlay(props scene.Props) *scene.Instance {
+    return <div bg="#00000055" width={fmt.sprint(ovScreenW)} height={fmt.sprint(ovScreenH)} flex-direction="column" align-items="flex-start" justify-content="flex-start">
+        <div bg="#00000000" width={fmt.sprint(ovX)} height={fmt.sprint(ovY)}/>
+        if ovW > 0 && ovH > 0 {
+            <div bg="#0a84ff1a" border="#0a84ff" border-width="2" width={fmt.sprint(ovW)} height={fmt.sprint(ovH)} flex-direction="column" align-items="flex-start" justify-content="flex-start">
+                <span bg="#0a84ff" color="#ffffff" font-size="11" weight="bold" padding="2 6" border-radius="4" corner-style={SQUI}>{fmt.sprint(ovW, " × ", ovH)}</span>
+            </div>
+        }
+    </div>
+}
+
+// EditorCanvas 是标注编辑器窗口：图片铺满窗口，窗口逻辑坐标即图片坐标。
+func EditorCanvas(props scene.Props) *scene.Instance {
+    return <div bg="#000000" width="100%" height="100%" flex-direction="column" align-items="flex-start" justify-content="flex-start">
+        if editorURI != "" {
+            <img src={editorURI} width="100%" height="100%"/>
+        }
+    </div>
+}
+
+// PinCanvas 是桌面贴图窗口：纯图片，透明背景，配合区域级鼠标穿透。
+func PinCanvas(props scene.Props) *scene.Instance {
+    let uri = scene.get[string](props, "uri")()
+    return <div bg="#00000000" width="100%" height="100%" flex-direction="column" align-items="flex-start" justify-content="flex-start">
+        <img src={uri} width="100%" height="100%"/>
+    </div>
+}

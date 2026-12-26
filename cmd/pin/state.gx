@@ -1,0 +1,79 @@
+// Pin —— PixPin 类截图/标注/贴图/取色/二维码/录屏工具。
+// 响应式状态与配色令牌；业务引擎在 internal/pin，窗口装配与桥接在 bridge.go。
+package main
+
+// ---- 当前编辑与工具状态 ----
+sig tool = "rect"
+sig stroke = 3
+sig color = "#FF3B30"
+sig colorFmt = 0
+sig mosaic = 12
+sig blur = 6
+
+// ---- 截图与预览 ----
+sig shotURI = ""
+sig shotInfo = "尚未截图 · 按 F1 框选 / F2 窗口 / F3 全屏"
+sig shotW = 0
+sig shotH = 0
+sig shotCount = 0
+sig pinCount = 0
+
+// ---- 取色 ----
+sig pickedColor = "#1c1c1e"
+sig pickRGB = "待取色（F4 或选「取色」工具）"
+sig pickHSL = ""
+sig pickHSV = ""
+
+// ---- 二维码 ----
+sig qrText = ""
+sig qrInput = ""
+sig qrURI = ""
+
+// ---- 录屏 ----
+sig recFormat = "mp4"
+sig recFPS = 15
+sig recording = false
+sig recPath = ""
+
+// ---- 状态提示 ----
+sig status = "就绪"
+sig statusKind = "idle"
+
+// ---- 列表 ----
+sig history = []ShotInfo{}
+sig pins = []PinInfo{}
+
+// ---- 框选覆盖层 ----
+sig ovX = 0
+sig ovY = 0
+sig ovW = 0
+sig ovH = 0
+sig ovScreenW = 1280
+sig ovScreenH = 720
+
+// ---- 编辑器窗口 ----
+sig editorURI = ""
+sig editorW = 0
+sig editorH = 0
+sig editorTool = "rect"
+
+// ---- Apple 深色语义令牌 ----
+const C_BG = "#0b0b0d"
+const C_PANEL = "#161618"
+const C_STAGE = "#08080a"
+const C_SURFACE = "#1c1c1e"
+const C_SURFACE_2 = "#232325"
+const C_LINE = "#ffffff14"
+const C_TEXT = "#f5f5f7"
+const C_TEXT2 = "#98989f"
+const C_TEXT3 = "#6e6e73"
+const C_ACCENT = "#0a84ff"
+const C_ACCENT_DIM = "#0a84ff26"
+const C_GREEN = "#30d158"
+const C_RED = "#ff453a"
+const C_ORANGE = "#ff9f0a"
+const C_PURPLE = "#bf5af2"
+const R_PANEL = "18"
+const R_CARD = "12"
+const R_SMALL = "8"
+const SQUI = "continuous"

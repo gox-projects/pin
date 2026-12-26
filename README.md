@@ -1,2 +1,61 @@
-# pin
-Pin — PixPin 类桌面截图/标注/贴图/取色/二维码/录屏工具（基于 GoX + gox-backend）
+# Pin — PixPin 类桌面截图 / 标注 / 贴图 / 取色 / 二维码 / 录屏工具
+
+基于 **GX 语言 + gox-core + gox-backend** 实现的离线桌面工具。除 OCR 识别暂缓外，覆盖 PixPin 的核心能力链：**采集桌面已有像素与全局输入 → 编辑 → 识别 → 录制 → 贴图**。
+
+## 功能清单
+
+| 能力 | 入口 | 实现 |
+|---|---|---|
+| 框选截图 | `F1` / 「框选截图」 | 全屏透明覆盖层拖拽 → 物理坐标抓屏 → 标注窗口 |
+| 窗口截图 | `F2` / 「窗口截图」 | 顶层窗口枚举 + 按窗口 ID 抓取（Win32 PrintWindow / macOS CoreGraphics / X11） |
+| 全屏截图 | `F3` / 「全屏截图」 | 主屏 RGBA 抓取 + PNG 编码 + 历史 |
+| 剪贴板贴图 | 「剪贴板贴图」 | 读取系统剪贴板 PNG 并直接贴图 |
+| 几何标注 | 标注窗口拖拽 | 矩形 / 椭圆 / 直线 / 箭头 / 画笔，颜色与笔宽可选 |
+| 图像滤镜 | 标注窗口拖拽 | 马赛克 / 模糊 / 聚光灯，撤销 / 重做 |
+| 屏幕取色 | `F4` / 「取色」 | HEX / RGB / HSL / HSV，像素放大镜，自动复制 HEX |
+| 二维码 | 右栏「识别 / 生成」 | 一图多码识别 + 文本生成二维码（gozxing） |
+| 录屏编码 | `F5` / 「开始录制」 | MP4 / GIF / WebP，区域与帧率可配（ffmpeg 编排） |
+| 桌面贴图 | `F6` / 「贴图到桌面」 | 透明无边框置顶 + 区域级鼠标穿透 + 拖拽移动 + Z 序 / 对齐 / 历史恢复 |
+| 保存 / 复制 | 左栏按钮 / 标注窗 `Ctrl+S` | PNG 落盘 + 系统剪贴板图片 |
+
+> OCR 识别能力已在 gox-backend 侧就绪（`RecognizeText`），应用层暂缓接入。
+
+## 架构
+
+Rust 后端每个窗口创建独立 winit EventLoop，同进程开第二窗会 panic，因此本应用采用 **主进程 + 独立功能窗口进程**（与 PixPin 形态一致）：
+
+```
+pin (main)      主面板 + 全局输入（F1–F6 热键 / F4 取色）+ 截图历史 + 贴图板
+ ├─ pin -mode=overlay   全屏框选覆盖层，拖拽结果写 JSON 后退出
+ ├─ pin -mode=editor    标注编辑器，编辑结果写回 PNG
+ └─ pin -mode=pin       桌面贴图窗口，置顶 / 穿透 / 拖拽
+```
+
+- **GX 真源**：`cmd/pin/*.gx`（界面与响应式信号）
+- **手写 Go**：`cmd/pin/bridge.go`（信号桥、动作派发、自检）、`windows.go`（多进程窗口与真实输入）、`tray_*.go`
+- **核心引擎**：`internal/pin/`（采集 / 标注滤镜 / 取色放大镜 / 二维码 / 录屏 / 贴图板 / 全局输入），全部基于 gox-backend 真实能力
+
+## 构建与验证
+
+依赖相邻仓 `../gox-core` 与 `../gox-backend`，以及 `rust-prebuilt` 静态库落位到 `../gox-backend/rust/rust/target/release/libgxbackend_rust.a`。
+
+```bash
+bash build.sh    # gox dist → gxdist/ → dist/pin
+bash test.sh     # 引擎自检 + 离屏渲染 + Xvfb/xdotool 真实输入端到端
+```
+
+运行：
+
+```bash
+./dist/pin               # 主面板
+./dist/pin -selftest     # 真实显示服务下的引擎逐项自检
+./dist/pin -offscreen -out verify   # 离屏渲染主界面 PNG
+```
+
+`PIN_DEBUG=1` 打开事件与动作日志。
+
+## 平台权限
+
+- **macOS**：抓屏需 TCC「屏幕录制」授权，全局输入需「辅助功能」授权
+- **Linux**：需 X11（抓屏 libX11、全局输入 libXtst）、ffmpeg（录屏）、托盘可选 `libayatana-appindicator3`
+- **Windows**：无需额外授权；录制依赖 ffmpeg
