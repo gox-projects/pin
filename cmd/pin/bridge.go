@@ -100,6 +100,7 @@ func setEditorH(v int)     { editorH(v) }
 func setEditorTool(v string) { editorTool(v) }
 func setEditorPanel(v string) { editorPanel(v) }
 func setBarItems(v []BarItem) { barItems(v) }
+func setTbItems(v []TbItem)   { tbItems(v) }
 func setBarX(v int)           { barX(v) }
 func setBarY(v int)           { barY(v) }
 func setBarW(v int)           { barW(v) }
@@ -859,7 +860,7 @@ func runSelfTest() error {
 
 // Launch 是 GX main 的入口。
 func Launch(build func() any) {
-	mode := flag.String("mode", "main", "运行模式：main / overlay / editor / pin")
+	mode := flag.String("mode", "main", "运行模式：main(常驻工具条) / settings / overlay / editor / pin")
 	offscreen := flag.Bool("offscreen", false, "离屏渲染真实场景树并输出截图")
 	outDir := flag.String("out", ".", "离屏输出目录或框选结果路径")
 	selfTest := flag.Bool("selftest", false, "在真实显示服务下逐项验证引擎能力")
@@ -923,8 +924,12 @@ func Launch(build func() any) {
 			}
 		}
 		runPinWindow(*imagePath, *pinID, *winX, *winY, w, h)
-	default:
+	case "settings":
+		// 设置窗子进程：完整设置面板（由常驻工具条的「设」按钮拉起）。
 		runDesktop(build)
+	default:
+		// 常驻桌面小工具条（PixPin 式）。
+		runToolbar()
 	}
 }
 

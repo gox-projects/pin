@@ -181,6 +181,30 @@ pub func App(props scene.Props) *scene.Instance {
     </div>
 }
 
+// Toolbar 常驻桌面小工具条（PixPin 式）：置顶胶囊，一行 7 个动作按钮。
+// 几何由 Go（toolbar.go tbItemsList）计算下发，这里只负责渲染。
+pub func Toolbar(props scene.Props) *scene.Instance {
+    return <div bg="#00000000" width="100%" height="100%" flex-direction="column">
+        <div width="100%" height="100%" bg="#1c1c1eee" border="#ffffff2e" border-width="1" border-radius="14" corner-style={cornerStyle} flex-direction="row" align-items="center">
+            <For each={tbItems} key={(it TbItem) => it.ID}>{(it TbItem) => <TbCell item={it}/>}</For>
+        </div>
+    </div>
+}
+
+// TbCell 工具条按钮，按 Go 下发的 X 绝对定位；「录」在录制中变红加粗。
+pub func TbCell(props scene.Props) *scene.Instance {
+    let it = scene.get[TbItem](props, "item")()
+    let isRec = it.ID == "rec"
+    return <div position="absolute" left={fmt.sprint(it.X)} top={fmt.sprint(tbBtnY)} width={fmt.sprint(it.W)} height={fmt.sprint(tbBtn)} gx-role="button" cursor="pointer" onClick={() => tbAct(it.ID)} bg={PickStr(isRec, PickStr(recording, cRed, cSurface), cSurface)} border={cLine} border-width="1" border-radius="10" corner-style={cornerStyle} flex-direction="column" align-items="center" justify-content="center">
+        <span color={PickStr(isRec && recording, "#ffffff", cText)} font-size="15" weight={PickStr(isRec && recording, "bold", "normal")}>{it.Label}</span>
+    </div>
+}
+
+// barAct 工具条动作桥（GX 箭头函数调 Go 导出函数）。
+func tbAct(id string) {
+    TbAction(id)
+}
+
 func main() {
     Launch(() => <App/>)
 }

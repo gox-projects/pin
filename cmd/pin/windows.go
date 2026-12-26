@@ -63,20 +63,24 @@ func debugf(format string, args ...any) {
 
 // ---- 主进程 ----
 
-func runDesktop(build func() any) {
+// runToolbar 常驻桌面小工具条（主进程）：置顶无边框胶囊 + 托盘 + 全局热键。
+func runToolbar() {
 	e := eng()
 	handle := app.Use(rb.NewBackend())
 	e.host = handle
-	mainApp, err := handle.Render(build, app.WindowConfig{
-		Title: "Pin · 屏幕捕捉与标注", Width: 1100, Height: 740,
+	publishToolbar()
+	barW, _ := tbItemsList()
+	mainApp, err := handle.Render(func() any { return Toolbar(scene.Props{}) }, app.WindowConfig{
+		Title: "Pin 工具条", Width: barW, Height: tbBarH,
+		Decorated: app.NoDecorations(), AlwaysOnTop: true, Transparent: true,
 	})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "主窗口启动失败:", err)
+		fmt.Fprintln(os.Stderr, "工具条窗口启动失败:", err)
 		os.Exit(1)
 	}
 	e.main = mainApp
 	e.win = handle.WindowOf(mainApp).(*rb.Window)
-	wireMainDispatcher()
+	wireToolbarDispatcher()
 
 	if traySupported() {
 		_ = e.input.SetupTray("Pin", []platform.MenuItem{
@@ -85,11 +89,22 @@ func runDesktop(build func() any) {
 			{ID: "pin-full", Label: "全屏截图 (F3)", Accelerator: "F3", OnClick: func() { DoAction("shot_full") }},
 			{ID: "pin-picker", Label: "屏幕取色 (F4)", Accelerator: "F4", OnClick: armColorPicker},
 			{ID: "pin-record", Label: "开始/停止录屏 (F5)", Accelerator: "F5", OnClick: toggleRecord},
+			{ID: "pin-settings", Label: "设置…", OnClick: openSettingsWindow},
 			{ID: "pin-sep", Separator: true},
 			{ID: "pin-exit", Label: "退出", OnClick: func() { _ = handle.Close() }},
 		}, func() { _ = e.main.DrawNow() })
 	}
 
+	startGlobalInput()
+	_ = handle.Run()
+	e.input.Stop()
+	e.input.UnregisterHotkeys()
+	e.input.DestroyTray()
+}
+
+// startGlobalInput 全局热键/取色轮询（仅常驻主进程启动一次）。
+func startGlobalInput() {
+	e := eng()
 	e.input.SetHandler(onGlobalInput)
 	if err := e.input.Start(); err == nil {
 		go func() {
@@ -100,13 +115,59 @@ func runDesktop(build func() any) {
 		}()
 	} else {
 		debugf("全局输入不可用: %v", err)
-		setStatusMsg("error", "全局输入不可用（需权限）: %v", err)
 	}
+}
 
+// wireToolbarDispatcher 工具条事件：按钮交给 GX onClick；空白区域交给全局输入拖动。
+func wireToolbarDispatcher() {
+	e := eng()
+	inputHit := rb.NewHitTranslator()
+	e.win.SetDispatcher(func(ev rb.InputEvent) {
+		root := e.main.Instance().Root()
+		if root == nil {
+			return
+		}
+		if ev.Kind == "pointer_down" && !tbHitButton(int(ev.X), int(ev.Y)) {
+			tbDragStart()
+			return
+		}
+		if hit, ok := inputHit.ToInputHit(ev); ok {
+			if widgets.ApplyInputHit(root, hit) {
+				return
+			}
+		}
+		if ev.Kind == "click" {
+			if n := findNode(root, ev.NodeID); n != nil {
+				widgets.Focus(n)
+				n.DispatchBubble("onClick", scene.EventContext{
+					Raw: "rust-pointer",
+					Synthetic: &scene.SyntheticEvent{
+						Type: scene.EvClick, NativeName: "onClick",
+						Target: n, CurrentTarget: n,
+						X: float64(ev.X), Y: float64(ev.Y),
+					},
+				})
+			}
+		}
+	})
+}
+
+// runDesktop 设置窗子进程：完整设置面板（无托盘/全局热键，归常驻主进程管）。
+func runDesktop(build func() any) {
+	e := eng()
+	handle := app.Use(rb.NewBackend())
+	e.host = handle
+	mainApp, err := handle.Render(build, app.WindowConfig{
+		Title: "Pin 设置 · 截图 标注 贴图 OCR 录屏", Width: 1100, Height: 740,
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "设置窗启动失败:", err)
+		os.Exit(1)
+	}
+	e.main = mainApp
+	e.win = handle.WindowOf(mainApp).(*rb.Window)
+	wireMainDispatcher()
 	_ = handle.Run()
-	e.input.Stop()
-	e.input.UnregisterHotkeys()
-	e.input.DestroyTray()
 }
 
 func wireMainDispatcher() {
@@ -215,12 +276,21 @@ func onGlobalInput(ev pin.GlobalInputEvent) {
 	cursorMu.Unlock()
 
 	switch ev.Type {
+	case "mouse_move":
+		// 工具条拖动跟随（屏幕坐标）。
+		if tbDragMove(ev.X, ev.Y) {
+			return
+		}
 	case "mouse_down":
 		if armed && ev.Button == 0 {
 			cursorMu.Lock()
 			pickArmed = false
 			cursorMu.Unlock()
 			pickScreenColor(ev.X, ev.Y)
+		}
+	case "mouse_up":
+		if ev.Button == 0 {
+			tbDragEnd()
 		}
 	case "key_down":
 		switch ev.Key {

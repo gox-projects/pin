@@ -79,6 +79,9 @@ sig imgW = 0
 sig imgH = 0
 sig editorPanel = "" // "" / color / ocr
 
+// ---- 常驻桌面工具条（几何全部由 Go 计算后经 sig 下发，GX 只负责渲染）----
+sig tbItems = []TbItem{}
+
 // ---- Apple 深色语义令牌 ----
 const cBg = "#0b0b0d"
 const cPanel = "#161618"

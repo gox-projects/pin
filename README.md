@@ -27,14 +27,16 @@
 Rust 后端每个窗口创建独立 winit EventLoop，同进程开第二窗会 panic，因此本应用采用 **主进程 + 独立功能窗口进程**（与 PixPin 形态一致）：
 
 ```
-pin (main)      主面板 + 全局输入（F1–F7 热键 / F4 取色）+ 截图历史 + 贴图板
+pin (main)      常驻桌面小工具条（置顶无边框胶囊：截/窗/贴/文/录/色/设）
+                + 全局输入（F1–F7 热键 / F4 取色）+ 托盘
+ ├─ pin -mode=settings  设置面板（完整功能页，由工具条「设」拉起）
  ├─ pin -mode=overlay   全屏框选覆盖层，拖拽结果写 JSON 后退出
- ├─ pin -mode=editor    标注编辑器，编辑结果写回 PNG
+ ├─ pin -mode=editor    标注编辑器，自带悬浮工具条，编辑结果写回 PNG
  └─ pin -mode=pin       桌面贴图窗口，置顶 / 穿透 / 拖拽
 ```
 
 - **GX 真源**：`cmd/pin/*.gx`（界面与响应式信号）
-- **手写 Go**：`cmd/pin/bridge.go`（信号桥、动作派发、自检）、`windows.go`（多进程窗口与真实输入）、`tray_*.go`
+- **手写 Go**：`cmd/pin/bridge.go`（信号桥、动作派发、自检）、`windows.go`（多进程窗口与真实输入）、`toolbar.go`（工具条几何与动作）、`editorbar.go`（编辑器工具条几何与动作）、`tray_*.go`
 - **核心引擎**：`internal/pin/`（采集 / 标注滤镜 / 取色放大镜 / OCR / 二维码 / 录屏 / 贴图板 / 全局输入），全部基于 gox-backend 真实能力
 
 ## 构建与验证
@@ -49,9 +51,10 @@ bash test.sh     # 引擎自检 + 离屏渲染 + Xvfb/xdotool 真实输入端到
 运行：
 
 ```bash
-./dist/pin               # 主面板
+./dist/pin               # 常驻桌面工具条（默认）
+./dist/pin -mode=settings # 设置面板
 ./dist/pin -selftest     # 真实显示服务下的引擎逐项自检
-./dist/pin -offscreen -out verify   # 离屏渲染主界面 PNG
+./dist/pin -offscreen -out verify   # 离屏渲染设置面板 PNG
 ```
 
 `PIN_DEBUG=1` 打开事件与动作日志。
