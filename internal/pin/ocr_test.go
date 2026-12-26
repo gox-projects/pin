@@ -1,6 +1,7 @@
 package pin
 
 import (
+	"fmt"
 	"image"
 	"image/png"
 	"os"
@@ -124,5 +125,27 @@ func TestOCRRealChineseEnglish(t *testing.T) {
 	}
 	if len(MaskRectsByPreset(res, "idcard", 4)) != 0 {
 		t.Fatal("图中无身份证号时不应命中 idcard 预设")
+	}
+}
+
+func TestRecognizeEditorCache(t *testing.T) {
+	// 用纯白图验证缓存命中：Revision 不变时两次调用返回同一结果，编辑后失效。
+	ed := NewEditor(image.NewRGBA(image.Rect(0, 0, 16, 16)))
+	// 直接注入缓存验证键语义（不依赖 tesseract）。
+	key := fmt.Sprintf("%p|%d|%s", ed, ed.Revision(), OCRLangMixed)
+	ocrCacheMu.Lock()
+	ocrCache = map[string]OCRResult{key: {Text: "cached"}}
+	ocrCacheMu.Unlock()
+	if got, ok := CachedOCR(ed, OCRLangMixed); !ok || got.Text != "cached" {
+		t.Fatalf("缓存未命中: %+v %v", got, ok)
+	}
+	// 语言变化应失效
+	if _, ok := CachedOCR(ed, OCRLangEN); ok {
+		t.Fatal("语言变化应缓存失效")
+	}
+	// 编辑后 Revision 变化应失效
+	ed.rev.Add(1)
+	if _, ok := CachedOCR(ed, OCRLangMixed); ok {
+		t.Fatal("图像修订后应缓存失效")
 	}
 }

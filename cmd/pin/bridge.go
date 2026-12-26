@@ -16,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	rb "github.com/gox-projects/gox-backend/rust/go"
@@ -135,8 +136,17 @@ func OCRMaskInput() *scene.Instance {
 // ---- 引擎单例 ----
 
 var (
-	engine *pinEngine
+	engine  *pinEngine
+	ocrBusy atomic.Bool
 )
+
+// ocrPeek 只查缓存，不触发识别，用于决定是否需要闪「识别中」。
+func ocrPeek(ed *pin.Editor, lang string) (pin.OCRResult, bool) {
+	if ed == nil {
+		return pin.OCRResult{}, false
+	}
+	return pin.CachedOCR(ed, lang)
+}
 
 type pinEngine struct {
 	capture  *pin.CaptureService
@@ -440,7 +450,27 @@ func runOCR() {
 		setStatusMsg("error", "%v", err)
 		return
 	}
-	res, err := pin.RecognizeText(ed.Result(), ocrLang())
+	if ocrBusy.Load() {
+		setStatusMsg("idle", "OCR 识别中，请稍候…")
+		return
+	}
+	// 命中缓存同步返回，不闪「识别中」；未命中则后台识别，避免阻塞 UI 主线程。
+	if _, ok := ocrPeek(ed, ocrLang()); ok {
+		finishOCR(ed, ocrLang())
+		return
+	}
+	if !ocrBusy.CompareAndSwap(false, true) {
+		return
+	}
+	setStatusMsg("idle", "OCR 识别中…")
+	go func() {
+		defer ocrBusy.Store(false)
+		finishOCR(ed, ocrLang())
+	}()
+}
+
+func finishOCR(ed *pin.Editor, lang string) {
+	res, err := pin.RecognizeEditor(ed, lang)
 	if err != nil {
 		setStatusMsg("error", "OCR 识别失败: %v", err)
 		return
@@ -495,7 +525,7 @@ func autoMaskOCR() {
 		setStatusMsg("error", "请先输入要打码的关键词（逗号分隔）")
 		return
 	}
-	res, err := pin.RecognizeText(ed.Result(), ocrLang())
+	res, err := pin.RecognizeEditor(ed, ocrLang())
 	if err != nil {
 		setStatusMsg("error", "OCR 识别失败: %v", err)
 		return
@@ -523,7 +553,7 @@ func autoMaskPreset(preset string) {
 		setStatusMsg("error", "%v", err)
 		return
 	}
-	res, err := pin.RecognizeText(ed.Result(), ocrLang())
+	res, err := pin.RecognizeEditor(ed, ocrLang())
 	if err != nil {
 		setStatusMsg("error", "OCR 识别失败: %v", err)
 		return
@@ -850,6 +880,9 @@ func Launch(build func() any) {
 	}
 	switch *mode {
 	case "overlay":
+		if os.Getenv("PIN_OVERLAY_GX") == "" && runOverlayNative(*outDir) {
+			break
+		}
 		runOverlay(*outDir)
 	case "editor":
 		if *imagePath == "" {

@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"sync"
+	"sync/atomic"
 
 	rb "github.com/gox-projects/gox-backend/rust/go"
 )
@@ -43,7 +44,11 @@ type Editor struct {
 	redo    []*image.RGBA
 	shapes  []Shape
 	filters []FilterOp
+	rev     atomic.Uint64 // 每次编辑成功自增，供 OCR 缓存判定图像是否变化
 }
+
+// Revision 返回当前工作图版本号；图像未变时 OCR 结果可直接复用。
+func (e *Editor) Revision() uint64 { return e.rev.Load() }
 
 // NewEditor 用源图创建编辑器（内部复制一份，不修改源图）。
 func NewEditor(src *image.RGBA) *Editor {
@@ -98,6 +103,7 @@ func (e *Editor) DrawAnnotations(shapes []Shape) error {
 		return err
 	}
 	e.shapes = append(e.shapes, shapes...)
+	e.rev.Add(1)
 	return nil
 }
 
@@ -115,6 +121,7 @@ func (e *Editor) ApplyFilter(rect image.Rectangle, kind int, param float32) erro
 		return err
 	}
 	e.filters = append(e.filters, FilterOp{Rect: rect, Kind: kind, Param: param})
+	e.rev.Add(1)
 	return nil
 }
 
@@ -134,6 +141,7 @@ func (e *Editor) Undo() bool {
 	if len(e.filters) > 0 {
 		e.filters = e.filters[:len(e.filters)-1]
 	}
+	e.rev.Add(1)
 	return true
 }
 
@@ -147,6 +155,7 @@ func (e *Editor) Redo() bool {
 	e.undo = append(e.undo, cloneRGBA(e.current))
 	e.current = e.redo[len(e.redo)-1]
 	e.redo = e.redo[:len(e.redo)-1]
+	e.rev.Add(1)
 	return true
 }
 

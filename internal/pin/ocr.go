@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"sort"
 	"strings"
+	"sync"
 
 	rb "github.com/gox-projects/gox-backend/rust/go"
 )
@@ -58,6 +59,47 @@ func RecognizeText(img image.Image, lang string) (OCRResult, error) {
 	}
 	return res, nil
 }
+
+// RecognizeEditor 识别编辑器当前图，命中同版本缓存时直接复用，避免重复启动 tesseract。
+// 缓存键 = 编辑器指针 + 图像修订号 + 语言，编辑/撤销/重做后自动失效。
+func RecognizeEditor(ed *Editor, lang string) (OCRResult, error) {
+	if ed == nil {
+		return OCRResult{}, fmt.Errorf("请先截图再识别")
+	}
+	key := fmt.Sprintf("%p|%d|%s", ed, ed.Revision(), lang)
+	ocrCacheMu.Lock()
+	if cached, ok := ocrCache[key]; ok {
+		ocrCacheMu.Unlock()
+		return cached, nil
+	}
+	ocrCacheMu.Unlock()
+	res, err := RecognizeText(ed.Result(), lang)
+	if err != nil {
+		return OCRResult{}, err
+	}
+	ocrCacheMu.Lock()
+	// 只保留最近一次结果，避免长时间运行累积内存。
+	ocrCache = map[string]OCRResult{key: res}
+	ocrCacheMu.Unlock()
+	return res, nil
+}
+
+// CachedOCR 查询当前编辑器+语言是否已有识别结果；未命中返回 false。
+func CachedOCR(ed *Editor, lang string) (OCRResult, bool) {
+	if ed == nil {
+		return OCRResult{}, false
+	}
+	key := fmt.Sprintf("%p|%d|%s", ed, ed.Revision(), lang)
+	ocrCacheMu.Lock()
+	res, ok := ocrCache[key]
+	ocrCacheMu.Unlock()
+	return res, ok
+}
+
+var (
+	ocrCacheMu sync.Mutex
+	ocrCache   = map[string]OCRResult{}
+)
 
 func pointInRect(x, y int, r rb.CaptureRect) bool {
 	return x >= r.X && x < r.X+r.Width && y >= r.Y && y < r.Y+r.Height
