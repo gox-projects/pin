@@ -154,9 +154,10 @@ static int pin_x11_select(int *rx, int *ry, int *rw, int *rh) {
             x1 = ev.xbutton.x; y1 = ev.xbutton.y;
             int fw = abs(x1 - x0), fh = abs(y1 - y0);
             if (fw >= 4 && fh >= 4) {
-                // 松手后保留最终状态 ~150ms，让用户看到落框效果。
+                // 松手后保留最终状态 ~60ms，让用户看到落框效果；
+                // 更长会直接拖慢「松手→编辑器弹出」的体感延迟。
                 pin_repaint_region(d, win, gc, gcx, img, pic, sw, sh, x0, y0, x1, y1);
-                usleep(150000);
+                usleep(60000);
                 *rx = x0 < x1 ? x0 : x1;
                 *ry = y0 < y1 ? y0 : y1;
                 *rw = fw; *rh = fh;

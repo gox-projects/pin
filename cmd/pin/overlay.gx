@@ -32,8 +32,14 @@ pub func EditorCanvas(props scene.Props) *scene.Instance {
         <div gx-role="portal">
             <div position="absolute" top="0" left="0" right="0" bottom="0">
                 // 截图区红色描边：画在图片之上，与桌面明确区分（PixPin 式）。
+                // 形状预览走 canvas 矢量指令（零位图编码）；滤镜预览直接更新 editorURI。
                 if editorURI != "" {
                     <div position="absolute" left={fmt.sprint(imgX)} top={fmt.sprint(imgY)} width={fmt.sprint(imgW)} height={fmt.sprint(imgH)} border="#2F7CF6" border-width="3"/>
+                    if previewOps != "" {
+                        <div position="absolute" left={fmt.sprint(imgX)} top={fmt.sprint(imgY)}>
+                            <ShapePreview ops={previewOps} w={fmt.sprint(imgW)} h={fmt.sprint(imgH)}/>
+                        </div>
+                    }
                 }
                 if editorPanel == "color" {
                     <EditorPanel kind="color"/>
@@ -47,6 +53,14 @@ pub func EditorCanvas(props scene.Props) *scene.Instance {
             </div>
         </div>
     </div>
+}
+
+// ShapePreview 绘制中形状矢量预览：preview.go 的 previewCanvasNode（canvas 指令）。
+pub func ShapePreview(props scene.Props) *scene.Instance {
+    let ops = scene.get[string](props, "ops")()
+    let w = scene.get[string](props, "w")()
+    let h = scene.get[string](props, "h")()
+    return previewCanvasNode(ops, w, h)
 }
 
 // BarCell 工具条单元格：普通按钮 / 分隔条，按 Go 下发的 X 绝对定位。

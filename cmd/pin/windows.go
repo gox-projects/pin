@@ -30,6 +30,7 @@ import (
 	rb "github.com/gox-projects/gox-backend/rust/go"
 	"github.com/robertpanvip/gox-core/platform"
 	"github.com/robertpanvip/gox-core/runtime/app"
+	canvas "github.com/robertpanvip/gox-core/runtime/canvas"
 	scene "github.com/robertpanvip/gox-core/runtime/scene"
 	"github.com/robertpanvip/gox-core/widgets"
 
@@ -59,7 +60,7 @@ func selfBin() string {
 
 func debugf(format string, args ...any) {
 	if os.Getenv("PIN_DEBUG") != "" {
-		fmt.Printf("[pin] "+format+"\n", args...)
+		fmt.Printf("[%d][pin] "+format+"\n", append([]any{time.Now().UnixMilli()}, args...)...)
 	}
 }
 
@@ -369,7 +370,7 @@ func waitForRegion(out string, timeout time.Duration) (regionResult, bool) {
 			_ = json.Unmarshal(data, &r)
 			return r, true
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 	return regionResult{}, false
 }
@@ -378,6 +379,7 @@ func beginRegionSelect() {
 	if !overlayRunning.CompareAndSwap(false, true) {
 		return
 	}
+	debugf("region: begin（快捷键触发）")
 	go func() {
 		defer overlayRunning.Store(false)
 		out := filepath.Join(os.TempDir(), fmt.Sprintf("pin-region-%d.json", time.Now().UnixNano()))
@@ -385,17 +387,18 @@ func beginRegionSelect() {
 		// 预热待命优先：stdin 触发隐藏覆盖层立即显示（毫秒级）；失败回退冷启动。
 		// 仅 Windows/macOS 启用（winit X11 对隐藏窗口 map 会 BadMatch，且
 		// Linux 原生 X11 覆盖层冷启动已够快，见 prewarmStandbys）。
+		// 注意：getWarm 槽位空时会现场孵化子进程，必须先判平台再调用，
+		// 否则 Linux 上每次框选都白等 spawn 时间并泄漏一个 standby 进程。
 		var r regionResult
 		got := false
-		wcWarm := getWarm(warmOverlay, 2*time.Second)
-		if runtime.GOOS == "linux" {
-			wcWarm = nil
+		if runtime.GOOS != "linux" {
+			if wcWarm := getWarm(warmOverlay, 2*time.Second); wcWarm != nil && wcWarm.trigger(map[string]string{"out": out}) {
+				debugf("框选：使用预热待命覆盖层")
+				// 待命进程不退出，靠结果文件约定结束（{} = 取消）。
+				r, got = waitForRegion(out, 10*time.Minute)
+			}
 		}
-		if wcWarm != nil && wcWarm.trigger(map[string]string{"out": out}) {
-			debugf("框选：使用预热待命覆盖层")
-			// 待命进程不退出，靠结果文件约定结束（{} = 取消）。
-			r, got = waitForRegion(out, 10*time.Minute)
-		} else {
+		if !got {
 			debugf("框选：冷启动覆盖层")
 			cmd := exec.Command(selfBin(), "-mode=overlay", "-out="+out)
 			if err := cmd.Run(); err != nil {
@@ -410,11 +413,13 @@ func beginRegionSelect() {
 			setStatusMsg("idle", "已取消框选")
 			return
 		}
+		debugf("region: 选区 %dx%d@(%d,%d)，开始抓屏", r.W, r.H, r.X, r.Y)
 		shot, err := eng().capture.ScreenRect(r.X, r.Y, r.W, r.H)
 		if err != nil {
 			setStatusMsg("error", "区域抓屏失败: %v", err)
 			return
 		}
+		debugf("region: 抓屏完成")
 		loadShot(shot)
 		openEditorProcess(shot, r.X, r.Y)
 	}()
@@ -619,20 +624,20 @@ func openEditorProcess(shot *pin.Shot, px, py int) {
 		setStatusMsg("error", "保存截图失败: %v", err)
 		return
 	}
+	debugf("editor: 截图 PNG 落盘完成，spawn 子进程")
 	// 预热待命编辑器优先：隐藏窗口已就绪，触发即显示（毫秒级）。
-	// 仅 Windows/macOS 启用（winit X11 隐藏窗 map 有 BadMatch 缺陷，Linux 冷启动已快）。
+	// 仅 Windows/macOS 启用（winit X11 隐藏窗 map 有 BadMatch 缺陷，Linux 冷启动已快）；
+	// getWarm 槽位空会现场孵化，必须先判平台再调用，否则 Linux 白等且泄漏进程。
 	trg := editorTrigger{
 		Image: p, Tool: tool(), Color: color(), Stroke: stroke(), Fmt: colorFmt(),
 		Mosaic: mosaic(), Blur: blur(), OCRLang: ocrLang(), EX: px, EY: py,
 	}
-	wcWarm := getWarm(warmEditor, 2*time.Second)
-	if runtime.GOOS == "linux" {
-		wcWarm = nil
-	}
-	if wcWarm != nil && wcWarm.trigger(trg) {
-		debugf("编辑器：使用预热待命进程")
-		setStatusMsg("ok", "标注窗口已打开：拖拽绘制，Ctrl+Z 撤销，Esc 关闭")
-		return
+	if runtime.GOOS != "linux" {
+		if wcWarm := getWarm(warmEditor, 2*time.Second); wcWarm != nil && wcWarm.trigger(trg) {
+			debugf("编辑器：使用预热待命进程")
+			setStatusMsg("ok", "标注窗口已打开：拖拽绘制，Ctrl+Z 撤销，Esc 关闭")
+			return
+		}
 	}
 	debugf("编辑器：冷启动")
 	cmd := exec.Command(selfBin(), "-mode=editor", "-image="+p,
@@ -752,6 +757,10 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 	var sx0, sy0 int
 	var pts [][2]float64
 	var lastPX, lastPY int
+	var lastPreviewAt time.Time
+	// 图像坐标 → 显示坐标缩放（GX img 必须 1:1 显示；编辑数据仍是原分辨率）。
+	imgScaleX := func() float64 { return float64(edGeom.ImgW) / float64(maxInt(1, iw)) }
+	imgScaleY := func() float64 { return float64(edGeom.ImgH) / float64(maxInt(1, ih)) }
 	// displaySrc 把编辑帧转成显示用 src：预缩放到显示尺寸的 data URI
 	// （GX <img> 自身缩放渲染会全黑，必须 1:1 显示；编辑数据仍是原分辨率）。
 	displaySrc := func(img *image.RGBA) (string, bool) {
@@ -777,57 +786,14 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 		setEditorURI(u)
 		_ = a.DrawNow()
 	}
-	// previewFromImage 实时预览：把「当前帧 + 绘制中形状」直接上屏（不进撤销栈）。
-	previewFromImage := func(img *image.RGBA) {
-		if img == nil {
-			return
-		}
-		u, ok := displaySrc(img)
-		if !ok {
-			return
-		}
-		setEditorURI(u)
-		_ = a.DrawNow()
+	// clearPreview 撤下矢量/滤镜预览层（提交/撤销/取消时调用）。
+	clearPreview := func() {
+		setPreviewOps("")
 	}
+	// （旧 previewFromImage 位图预览已由矢量叠加层取代。）
 	// previewShape 按当前工具构造「绘制中」形状（滤镜/OCR 选取走 PreviewFilter 分支）。
-	previewFilter := func(x, y int) *image.RGBA {
-		r := image.Rect(minInt(sx0, x), minInt(sy0, y), maxInt(sx0, x)+1, maxInt(sy0, y)+1)
-		if r.Dx() < 4 || r.Dy() < 4 {
-			return nil
-		}
-		switch tool() {
-		case "mosaic":
-			return ed.PreviewFilter(r, rb.FilterMosaic, float32(mosaicSize))
-		case "blur":
-			return ed.PreviewFilter(r, rb.FilterBlur, float32(blurRadius))
-		case "spotlight":
-			return ed.PreviewFilter(r, rb.FilterSpotlight, 0.7)
-		}
-		return nil
-	}
-	previewShape := func(x, y int) *pin.Shape {
-		sw := float64(stroke())
-		clr := color()
-		var s pin.Shape
-		switch tool() {
-		case "rect":
-			s = pin.RectShape(float64(minInt(sx0, x)), float64(minInt(sy0, y)),
-				float64(absInt(x-sx0)), float64(absInt(y-sy0)), sw, clr, false)
-		case "ellipse":
-			s = pin.EllipseShape(float64(minInt(sx0, x)), float64(minInt(sy0, y)),
-				float64(absInt(x-sx0)), float64(absInt(y-sy0)), sw, clr, false)
-		case "line", "arrow":
-			s = pin.LineShape(float64(sx0), float64(sy0), float64(x), float64(y), sw, clr, tool() == "arrow")
-		case "brush":
-			if len(pts) < 2 {
-				return nil
-			}
-			s = pin.BrushShape(pts, sw, clr)
-		default:
-			return nil
-		}
-		return &s
-	}
+	// 形状/滤镜的实时预览已迁移到矢量叠加层与区域小图（preview.go），
+	// 不再把绘制中内容烙进全帧位图重编码。
 	save := func() {
 		if result := ed.Result(); result != nil {
 			png, err := rb.EncodeCapturePNG(result)
@@ -890,17 +856,47 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 		case "pointer_move":
 			if drawing {
 				pts = append(pts, [2]float64{float64(x), float64(y)})
-				// 实时预览：位移 >= 3px 才重渲染，避免高频 move 卡顿。
-				if absInt(x-lastPX)+absInt(y-lastPY) >= 3 {
+				// 实时预览节流：位移 >= 3px 且距上次预览 >= 16ms（一帧）才更新。
+				if absInt(x-lastPX)+absInt(y-lastPY) >= 3 && time.Since(lastPreviewAt) >= 16*time.Millisecond {
 					lastPX, lastPY = x, y
+					lastPreviewAt = time.Now()
 					switch {
 					case tool() == "mosaic" || tool() == "blur" || tool() == "spotlight":
-						if img := previewFilter(x, y); img != nil {
-							previewFromImage(img)
+						r := image.Rect(minInt(sx0, x), minInt(sy0, y), maxInt(sx0, x)+1, maxInt(sy0, y)+1)
+						// 与 commitStroke 一致：单行/单列划线扩到最小 8px，否则预览条不可见。
+						const minFilter = 8
+						if r.Dx() < minFilter {
+							r.Min.X = x - minFilter/2
+							r.Max.X = x + minFilter/2
+						}
+						if r.Dy() < minFilter {
+							r.Min.Y = y - minFilter/2
+							r.Max.Y = y + minFilter/2
+						}
+						var kind int
+						var param float32
+						switch tool() {
+						case "mosaic":
+							kind, param = rb.FilterMosaic, float32(mosaicSize)
+						case "blur":
+							kind, param = rb.FilterBlur, float32(blurRadius)
+						default:
+							kind, param = rb.FilterSpotlight, 0.7
+						}
+						// 滤镜是像素级效果，走主图位图预览（PreviewFilter 全帧副本 +
+						// 16ms 节流）；形状类则完全零编码。
+						if img := ed.PreviewFilter(r, kind, param); img != nil {
+							if u, ok := displaySrc(img); ok {
+								setEditorURI(u)
+								_ = a.DrawNow()
+							}
 						}
 					default:
-						if s := previewShape(x, y); s != nil {
-							previewFromImage(ed.PreviewShape(*s))
+						// 形状走 canvas 矢量叠加层：零拷贝零编码，拖拽完全跟手。
+						if ops := shapePreviewOps(tool(), color(), float64(stroke()),
+							sx0, sy0, x, y, pts, imgScaleX(), imgScaleY()); ops != nil {
+							setPreviewOps(canvas.Encode(ops))
+							_ = a.DrawNow()
 						}
 					}
 				}
@@ -910,6 +906,7 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 				return
 			}
 			drawing = false
+			clearPreview()
 			debugf("editor ptr_up imgpt=(%d,%d)-(%d,%d) tool=%s pts=%d", sx0, sy0, x, y, tool(), len(pts))
 			commitStroke(ed, tool(), color(), float64(stroke()), colorFmt(), mosaicSize, blurRadius,
 				sx0, sy0, x, y, pts)
@@ -918,6 +915,7 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 		case "key":
 			if ev.Mods == "ctrl" && ev.Text == "z" {
 				if ed.Undo() {
+					clearPreview()
 					refresh()
 					save()
 				}
@@ -964,6 +962,7 @@ func runEditorStandby() {
 	var sx0, sy0 int
 	var pts [][2]float64
 	var lastPX, lastPY int
+	var lastPreviewAt time.Time
 
 	hideSession := func() {
 		win.SetVisible(false)
@@ -1160,13 +1159,26 @@ func runEditorStandby() {
 		case "pointer_move":
 			if drawing {
 				pts = append(pts, [2]float64{float64(x), float64(y)})
-				if absInt(x-lastPX)+absInt(y-lastPY) >= 3 {
+				if absInt(x-lastPX)+absInt(y-lastPY) >= 3 && time.Since(lastPreviewAt) >= 16*time.Millisecond {
 					lastPX, lastPY = x, y
+					lastPreviewAt = time.Now()
+					mu.Lock()
+					g := edGeomV
+					mu.Unlock()
+					sx := float64(g.ImgW) / float64(maxInt(1, iw))
+					sy := float64(g.ImgH) / float64(maxInt(1, ih))
 					switch {
 					case tool() == "mosaic" || tool() == "blur" || tool() == "spotlight":
 						r := image.Rect(minInt(sx0, x), minInt(sy0, y), maxInt(sx0, x)+1, maxInt(sy0, y)+1)
-						if r.Dx() < 4 || r.Dy() < 4 {
-							break
+						// 与 commitStroke 一致：单行/单列划线扩到最小 8px，否则预览条不可见。
+						const minFilter = 8
+						if r.Dx() < minFilter {
+							r.Min.X = x - minFilter/2
+							r.Max.X = x + minFilter/2
+						}
+						if r.Dy() < minFilter {
+							r.Min.Y = y - minFilter/2
+							r.Max.Y = y + minFilter/2
 						}
 						var kind int
 						var param float32
@@ -1178,6 +1190,7 @@ func runEditorStandby() {
 						default:
 							kind, param = rb.FilterSpotlight, 0.7
 						}
+						// 滤镜是像素级效果，走主图位图预览（PreviewFilter + 16ms 节流）。
 						if img := e2.PreviewFilter(r, kind, param); img != nil {
 							if u, ok := displaySrc(img); ok {
 								setEditorURI(u)
@@ -1185,33 +1198,11 @@ func runEditorStandby() {
 							}
 						}
 					default:
-						sw := float64(stroke())
-						var sp *pin.Shape
-						switch tool() {
-						case "rect":
-							v := pin.RectShape(float64(minInt(sx0, x)), float64(minInt(sy0, y)),
-								float64(absInt(x-sx0)), float64(absInt(y-sy0)), sw, color(), false)
-							sp = &v
-						case "ellipse":
-							v := pin.EllipseShape(float64(minInt(sx0, x)), float64(minInt(sy0, y)),
-								float64(absInt(x-sx0)), float64(absInt(y-sy0)), sw, color(), false)
-							sp = &v
-						case "line", "arrow":
-							v := pin.LineShape(float64(sx0), float64(sy0), float64(x), float64(y), sw, color(), tool() == "arrow")
-							sp = &v
-						case "brush":
-							if len(pts) >= 2 {
-								v := pin.BrushShape(pts, sw, color())
-								sp = &v
-							}
-						default:
-							// 取色/划选 OCR 等无实时预览。
-						}
-						if sp != nil {
-							if u, ok := displaySrc(e2.PreviewShape(*sp)); ok {
-								setEditorURI(u)
-								_ = a.DrawNow()
-							}
+						// 形状走 canvas 矢量叠加层：零拷贝零编码，拖拽完全跟手。
+						if ops := shapePreviewOps(tool(), color(), float64(stroke()),
+							sx0, sy0, x, y, pts, sx, sy); ops != nil {
+							setPreviewOps(canvas.Encode(ops))
+							_ = a.DrawNow()
 						}
 					}
 				}
@@ -1221,6 +1212,7 @@ func runEditorStandby() {
 				return
 			}
 			drawing = false
+			setPreviewOps("")
 			commitStroke(e2, tool(), color(), float64(stroke()), colorFmt(), mosaic(), blur(),
 				sx0, sy0, x, y, pts)
 			refresh()
@@ -1233,6 +1225,7 @@ func runEditorStandby() {
 		case "key":
 			if ev.Mods == "ctrl" && ev.Text == "z" {
 				if e2.Undo() {
+					setPreviewOps("")
 					refresh()
 				}
 			} else if ev.Mods == "ctrl" && ev.Text == "s" {
@@ -1360,7 +1353,7 @@ func commitStroke(ed *pin.Editor, t, clr string, sw float64, fmtColor, mosaicSiz
 			float64(absInt(x1-x0)), float64(absInt(y1-y0)), sw, clr, false)
 	case "line", "arrow":
 		shape = pin.LineShape(float64(x0), float64(y0), float64(x1), float64(y1), sw, clr, t == "arrow")
-	case "brush":
+	case "pen", "brush": // 工具名 pen，绘制类型 brush
 		shape = pin.BrushShape(pts, sw, clr)
 	default:
 		return
@@ -1377,17 +1370,12 @@ func pinShot(shot *pin.Shot) {
 		return
 	}
 	e := eng()
-	uri, err := rgbaToDataURI(shot.Image)
-	if err != nil {
-		setStatusMsg("error", "贴图编码失败: %v", err)
-		return
-	}
-	_ = uri
 	p, err := saveShotPNG(shot)
 	if err != nil {
 		setStatusMsg("error", "贴图落盘失败: %v", err)
 		return
 	}
+	debugf("pin: 贴图 PNG 落盘完成，spawn 子进程")
 	w, h := shot.Image.Bounds().Dx(), shot.Image.Bounds().Dy()
 	sc, err := e.capture.PrimaryScreen()
 	x, y := 80, 80

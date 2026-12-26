@@ -99,6 +99,7 @@ func setEditorW(v int)        { editorW(v) }
 func setEditorH(v int)        { editorH(v) }
 func setEditorTool(v string)  { editorTool(v) }
 func setEditorPanel(v string) { editorPanel(v) }
+func setPreviewOps(v string)  { previewOps(v) }
 func setBarItems(v []BarItem) { barItems(v) }
 func setTbItems(v []TbItem)   { tbItems(v) }
 func setBarX(v int)           { barX(v) }

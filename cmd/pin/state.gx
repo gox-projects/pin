@@ -79,6 +79,9 @@ sig imgW = 0
 sig imgH = 0
 sig editorPanel = "" // "" / color / ocr
 
+// ---- 编辑器矢量预览层（绘制中形状走 canvas 矢量指令，零位图编码）----
+sig previewOps = ""
+
 // ---- 常驻桌面工具条（几何全部由 Go 计算后经 sig 下发，GX 只负责渲染）----
 sig tbItems = []TbItem{}
 
