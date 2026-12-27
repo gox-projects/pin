@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -233,6 +234,7 @@ func eng() *pinEngine {
 
 func setStatusMsg(Kind, format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
+	debugf("status[%s] %s", Kind, msg)
 	setStatus(msg)
 	setStatusKind(Kind)
 }
@@ -1000,6 +1002,11 @@ func runSelfTest() error {
 
 // Launch 是 GX Main 的入口。
 pub func Launch(build func() any) {
+	// GUI 契约：本 goroutine 之后所有 cgo（gx_window_new/pump）固定在同一 OS
+	// 线程执行——winit Windows 后端要求事件循环创建与 pump_events 同线程
+	// （thread_executor 检查，跨线程取 raw_window_handle 会 panic Unavailable）。
+	// Linux 无此限制但锁定无害（GUI 主线程模型与 Win32/macOS 一致）。
+	runtime.LockOSThread()
 	bootStage("launch: begin")
 	mode := flag.String("mode", "main", "运行模式：main(常驻工具条) / settings / overlay / editor / pin")
 	standby := flag.Bool("standby", false, "预热待命模式：隐藏窗口创建后经 Stdin 等触发（见 warm.go）")

@@ -1181,6 +1181,9 @@ func runEditorStandby() {
 	handle := app.Use(rb.NewBackend())
 	a, err := handle.Render(func() any { return EditorCanvas(scene.Props{}) }, app.WindowConfig{
 		Title: "Pin 标注", Width: 800, Height: 600, Hidden: true,
+		// 编辑器必须置顶：截图标注窗浮在所有应用之上（Wine 下 wine 自管 Z 序，
+		// 非置顶窗会被前台应用遮挡，X11 层 windowraise 无效）。
+		AlwaysOnTop: true,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "标注待命窗口创建失败:", err)
