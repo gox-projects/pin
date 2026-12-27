@@ -886,6 +886,11 @@ func runEditor(imagePath, toolName, clr, ocrLangStr string, sw, fmtColor, mosaic
 		posX = sc.Bounds.X + maxInt(0, (sc.Bounds.Width-geom.WinW)/2)
 		posY = sc.Bounds.Y + maxInt(0, (sc.Bounds.Height-geom.WinH)/2)
 	}
+	// 选区贴屏幕边缘时窗口可能算出负坐标（工具条/弹出面板被切出屏幕），clamp 回屏幕内。
+	if err == nil {
+		posX = maxInt(sc.Bounds.X, minInt(posX, sc.Bounds.X+sc.Bounds.Width-geom.WinW))
+		posY = maxInt(sc.Bounds.Y, minInt(posY, sc.Bounds.Y+sc.Bounds.Height-geom.WinH))
+	}
 
 	handle := app.Use(rb.NewBackend())
 	bootStage("editor: backend created")

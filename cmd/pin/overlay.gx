@@ -42,10 +42,10 @@ pub func EditorCanvas(props scene.Props) *scene.Instance {
                     }
                 }
                 if editorPanel == "color" {
-                    <EditorPanel Kind="color"/>
+                    <EditorPanel kind="color"/>
                 }
                 if editorPanel == "ocr" {
-                    <EditorPanel Kind="ocr"/>
+                    <EditorPanel kind="ocr"/>
                 }
                 if editorTextAt {
                     <div position="absolute" left={fmt.sprint(editorTextX)} top={fmt.sprint(editorTextY)} bg="#1c1c1eee" border="#0a84ff" border-width="1" border-radius="8" corner-style={cornerStyle} flex-direction="row" align-Items="center" padding="5" gap="5">
