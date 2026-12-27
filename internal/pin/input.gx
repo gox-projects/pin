@@ -90,6 +90,19 @@ pub func (s *InputService) UnregisterHotkeys() {
 	s.Hotkeys = nil
 }
 
+// UnregisterHotkey 注销单个热键（如录制期临时挂的空格）。
+pub func (s *InputService) UnregisterHotkey(acc string) {
+	s.Mu.Lock()
+	defer s.Mu.Unlock()
+	_ = platform.Shortcut.Unregister(acc)
+	for i, k := range s.Hotkeys {
+		if k == acc {
+			s.Hotkeys = append(s.Hotkeys[:i], s.Hotkeys[i+1:]...)
+			break
+		}
+	}
+}
+
 // SetupTray 创建系统托盘图标与菜单。
 pub func (s *InputService) SetupTray(title string, menu []platform.MenuItem, onClick func()) error {
 	icon := TrayIconPNG()

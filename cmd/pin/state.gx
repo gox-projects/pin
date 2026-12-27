@@ -39,8 +39,14 @@ sig ocrMaskWords = ""
 sig recFormat = "mp4"
 sig recFPS = 30
 sig recAudio = false
+sig recCamera = false
+sig recHud = false
 sig recording = false
+sig recPaused = false
 sig recPath = ""
+sig hudRipple = -1.0
+sig hudKey = ""
+sig hudKeyOn = false
 
 // ---- 剪辑窗（trim 子进程） ----
 sig trimVideo = ""

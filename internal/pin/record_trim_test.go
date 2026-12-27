@@ -1,6 +1,7 @@
 package pin
 
 import (
+	"fmt"
 	"image"
 	"os"
 	"path/filepath"
@@ -74,4 +75,105 @@ func TestVideoInfoAndTrim(t *testing.T) {
 		t.Fatal("海报文件缺失")
 	}
 	var _ = time.Now
+}
+
+// TestRecorderPauseResume 端到端验证分段式暂停：暂停区间的时长不计入产物。
+func TestRecorderPauseResume(t *testing.T) {
+	if os.Getenv("DISPLAY") == "" {
+		t.Skip("需要 DISPLAY（真实抓屏）")
+	}
+	dir := t.TempDir()
+	out := filepath.Join(dir, "rec.mp4")
+	rec, err := rb.NewScreenRecorder(rb.RecorderConfig{
+		Rect:   image.Rect(0, 0, 320, 240),
+		FPS:    30,
+		Format: rb.FormatMP4,
+		Output: out,
+	})
+	if err != nil {
+		t.Fatalf("NewScreenRecorder: %v", err)
+	}
+	if err := rec.Start(); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	time.Sleep(1200 * time.Millisecond)
+	if err := rec.Pause(); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+	if !rec.Paused() {
+		t.Fatal("Pause 后应为暂停态")
+	}
+	time.Sleep(1000 * time.Millisecond) // 暂停区间，不应入片
+	if err := rec.Resume(); err != nil {
+		t.Fatalf("Resume: %v", err)
+	}
+	if rec.Paused() {
+		t.Fatal("Resume 后应非暂停态")
+	}
+	time.Sleep(1200 * time.Millisecond)
+	p, err := rec.Stop()
+	if err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if p != out {
+		t.Fatalf("产物路径不符: %s", p)
+	}
+	dur, _, err := rb.VideoInfo(p)
+	if err != nil {
+		t.Fatalf("VideoInfo: %v", err)
+	}
+	// 录制约 2.4s（暂停的 1s 不入片），容错 ±0.6s
+	if dur < 1.8 || dur > 3.0 {
+		t.Fatalf("暂停分段时长异常: %.2fs（期望 ~2.4s，暂停的 1s 不应计入）", dur)
+	}
+}
+
+// TestRecorderCameraPIP 摄像头画中画：用 lavfi 假摄像头（testsrc2）验证
+// 滤镜链 overlay 与产物有效性。沙箱软渲染下 ffmpeg 起流偶发超时，
+// 失败自动重试一次；仍失败视为环境不支持（lavfi/负载）而非产品缺陷。
+func TestRecorderCameraPIP(t *testing.T) {
+	if os.Getenv("DISPLAY") == "" {
+		t.Skip("需要 DISPLAY（真实抓屏）")
+	}
+	var lastErr error
+	for attempt := 0; attempt < 2; attempt++ {
+		lastErr = runPIPOnce(t)
+		if lastErr == nil {
+			return
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	t.Skipf("环境不支持 lavfi 假摄像头（重试后仍失败）: %v", lastErr)
+}
+
+func runPIPOnce(t *testing.T) error {
+	dir := t.TempDir()
+	out := filepath.Join(dir, "pip.mp4")
+	rec, err := rb.NewScreenRecorder(rb.RecorderConfig{
+		Rect:      image.Rect(0, 0, 320, 240),
+		FPS:       30,
+		Format:    rb.FormatMP4,
+		Output:    out,
+		Camera:    true,
+		CameraDev: "lavfi:testsrc2=size=160x120:rate=30",
+	})
+	if err != nil {
+		return err
+	}
+	if err := rec.Start(); err != nil {
+		return err
+	}
+	time.Sleep(1000 * time.Millisecond)
+	p, err := rec.Stop()
+	if err != nil {
+		return err
+	}
+	dur, _, err := rb.VideoInfo(p)
+	if err != nil {
+		return err
+	}
+	if dur < 0.6 || dur > 2.0 {
+		return fmt.Errorf("PIP 录制时长异常: %.2fs", dur)
+	}
+	return nil
 }

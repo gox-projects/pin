@@ -66,11 +66,32 @@ pub func (r *Recorder) Stop() (string, error) {
 	return r.Inner.Stop()
 }
 
-// Running 返回是否正在录制。
+// Running 返回是否正在录制（会话存活，含暂停态）。
 pub func (r *Recorder) Running() bool {
 	r.Mu.Lock()
 	defer r.Mu.Unlock()
 	return r.running
+}
+
+// Pause 暂停录制（分段收尾，暂停区间不入片），可 Resume 续录。
+pub func (r *Recorder) Pause() error {
+	r.Mu.Lock()
+	defer r.Mu.Unlock()
+	return r.Inner.Pause()
+}
+
+// Resume 继续录制（新起一段，Stop 时无损拼接）。
+pub func (r *Recorder) Resume() error {
+	r.Mu.Lock()
+	defer r.Mu.Unlock()
+	return r.Inner.Resume()
+}
+
+// Paused 返回是否处于暂停。
+pub func (r *Recorder) Paused() bool {
+	r.Mu.Lock()
+	defer r.Mu.Unlock()
+	return r.Inner.Paused()
 }
 
 // DefaultRecordOutput 生成带时间戳的默认录屏输出文件名。

@@ -86,6 +86,12 @@ func setOcrMaskWords(v string)    { ocrMaskWords(v) }
 func setRecFormat(v string)       { recFormat(v) }
 func setRecFPS(v int)             { recFPS(v) }
 func setRecAudio(v bool)          { recAudio(v) }
+func setRecCamera(v bool)         { recCamera(v) }
+func setRecHud(v bool)            { recHud(v) }
+func setRecPaused(v bool)         { recPaused(v) }
+func setHudRipple(v float64)      { hudRipple(v) }
+func setHudKey(v string)          { hudKey(v) }
+func setHudKeyOn(v bool)          { hudKeyOn(v) }
 func setRecording(v bool)         { recording(v) }
 func setRecPath(v string)         { recPath(v) }
 func setTrimPoster(u string)      { trimPoster(u) }
@@ -205,6 +211,9 @@ type pinEngine struct {
 	pub Win     *rb.Window
 	pub PinWins map[string]bool
 }
+
+// hudPid 键鼠可视化浮窗子进程 PID（0 = 未运行）。
+var hudPid int
 
 func newEngine() *pinEngine {
 	return &pinEngine{
@@ -786,6 +795,8 @@ func toggleRecord() {	e := eng()
 		out, err := e.Recorder.Stop()
 		e.Recorder = nil
 		setRecording(false)
+		setRecPaused(false)
+		stopInputHud()
 		if err != nil {
 			setStatusMsg("error", "录屏停止失败: %v", err)
 		} else {
@@ -811,6 +822,7 @@ func toggleRecord() {	e := eng()
 		Format: pin.RecordFormat(recFormat()),
 		Output: out,
 		Audio:  recAudio(),
+		Camera: recCamera(),
 	}
 	r, err := pin.NewRecorder(Cfg)
 	if err != nil {
@@ -823,8 +835,56 @@ func toggleRecord() {	e := eng()
 	}
 	e.Recorder = r
 	setRecording(true)
+	setRecPaused(false)
 	setRecPath("")
-	setStatusMsg("ok", "开始录制 %s（按 F5 停止）", recFormat())
+	if recHud() || os.Getenv("PIN_RECORD_HUD") != "" {
+		startInputHud()
+	}
+	setStatusMsg("ok", "开始录制 %s（F5 停止 · 空格暂停）", recFormat())
+}
+
+// toggleRecPause 空格暂停/继续录制。
+func toggleRecPause() {
+	e := eng()
+	if e.Recorder == nil || !e.Recorder.Running() {
+		return
+	}
+	if e.Recorder.Paused() {
+		if err := e.Recorder.Resume(); err != nil {
+			setStatusMsg("error", "继续录制失败: %v", err)
+			return
+		}
+		setRecPaused(false)
+		setStatusMsg("ok", "继续录制")
+	} else {
+		if err := e.Recorder.Pause(); err != nil {
+			setStatusMsg("error", "暂停失败: %v", err)
+			return
+		}
+		setRecPaused(true)
+		setStatusMsg("ok", "录制已暂停（空格继续 · F5 停止）")
+	}
+}
+
+// startInputHud 拉起键鼠可视化指示浮窗子进程。
+func startInputHud() {
+	if hudPid != 0 {
+		return
+	}
+	Cmd := exec.Command(selfBin(), "-mode=hud")
+	startDetached(Cmd)
+	hudPid = Cmd.Process.Pid
+}
+
+// stopInputHud 关闭键鼠可视化浮窗。
+func stopInputHud() {
+	if hudPid == 0 {
+		return
+	}
+	if p, err := os.FindProcess(hudPid); err == nil {
+		_ = p.Kill()
+	}
+	hudPid = 0
 }
 
 // ---- 离屏与自检 ----
@@ -1018,6 +1078,9 @@ pub func Launch(build func() any) {
 			os.Exit(1)
 		}
 		runTrimVideo(*videoPath)
+	case "hud":
+		// 键鼠可视化浮窗：录制期跟随鼠标显示高亮圈、点击涟漪与按键。
+		runInputHud()
 	case "pin":
 		if *imagePath == "" {
 			fmt.Fprintln(os.Stderr, "pin 模式需 -image")

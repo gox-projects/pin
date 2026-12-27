@@ -1,0 +1,178 @@
+// hud.gx 键鼠可视化浮窗（-mode=hud）：录制期跟随鼠标，显示光标高亮环、
+// 点击涟漪与最近按键。窗口全透明 + 鼠标穿透，不影响被录制的应用。
+// 注意：动态值必须以内联函数调用形式出现在模板表达式里（hudRipple() 等），
+// 顶层 let 求值一次会被 GX 响应式系统冻结。
+package main
+
+import (
+    "fmt"
+    "os"
+    "strconv"
+    "sync"
+    "time"
+
+    rb "github.com/gox-projects/gox-backend/rust/go"
+    "github.com/robertpanvip/gox-core/platform"
+    "github.com/robertpanvip/gox-core/runtime/app"
+    scene "github.com/robertpanvip/gox-core/runtime/scene"
+
+    "github.com/gox-projects/pin/internal/pin"
+)
+
+// 浮窗尺寸：光标热区 = 窗口中心。
+const HudW = 260
+const HudH = 140
+
+// 涟漪动画时长（秒）与按键胶囊停留时长（毫秒）。
+const HudRippleDur = 0.45
+
+// HudRingOffset 光标高亮环的左上角偏移（环 28x28 居中于窗口中心）。
+pub func HudRingOffset() int {
+    return HudW/2 - 14
+}
+
+// HudRingSize 环直径。
+pub func HudRingSize() int {
+    return 28
+}
+
+// HudRippleOn 是否有涟漪动画进行中。
+pub func HudRippleOn() bool {
+    return hudRipple() >= 0
+}
+
+// HudRippleOffset 涟漪圈左上角偏移（随进度外扩）。
+pub func HudRippleOffset() int {
+    p := hudRipple()
+    if p < 0 {
+        p = 0
+    }
+    return HudW/2 - 14 - int(p*20)
+}
+
+// HudRippleSize 涟漪圈直径（28 → 68）。
+pub func HudRippleSize() int {
+    p := hudRipple()
+    if p < 0 {
+        p = 0
+    }
+    return 28 + int(p*40)
+}
+
+// HudRippleBorder 涟漪圈颜色（alpha 随进度衰减）。
+pub func HudRippleBorder() string {
+    p := hudRipple()
+    if p < 0 {
+        p = 0
+    }
+    a := int(230 * (1 - p))
+    return fmt.sprintf("#ff453a%02x", a)
+}
+
+// HudKeyLeft 按键胶囊左偏移（居中）。
+pub func HudKeyLeft() int {
+    return HudW/2 - 44
+}
+
+// InputHud 键鼠可视化主组件。
+pub func InputHud(props scene.Props) *scene.Instance {
+    return <div width="100%" height="100%" bg="#00000000">
+        if hudKeyOn() && hudKey() != "" {
+            <div position="absolute" left={fmt.sprint(HudKeyLeft())} top="20" height="26" padding="0 12" bg="#1c1c1eee" border="#ffffff2e" border-width="1" border-radius="8" corner-style={cornerStyle} flex-direction="column" align-Items="center" justify-content="center">
+                <span color="#f5f5f7" font-size="12">{hudKey()}</span>
+            </div>
+        }
+        <div position="absolute" left={fmt.sprint(HudRingOffset())} top={fmt.sprint(HudH/2 - 14)} width={fmt.sprint(HudRingSize())} height={fmt.sprint(HudRingSize())} bg="#0a84ff30" border="#0a84ff" border-width="2" border-radius="14" corner-style={cornerStyle}/>
+        if HudRippleOn() {
+            <div position="absolute" left={fmt.sprint(HudRippleOffset())} top={fmt.sprint(HudH/2 - 14 - (HudRippleSize() - 28)/2)} width={fmt.sprint(HudRippleSize())} height={fmt.sprint(HudRippleSize())} bg="#00000000" border={HudRippleBorder()} border-width="3" border-radius={fmt.sprint(HudRippleSize()/2)} corner-style={cornerStyle}/>
+        }
+    </div>
+}
+
+// runInputHud 键鼠可视化浮窗进程入口（-mode=hud）：自装全局输入钩子，
+// 40fps 循环跟随光标并驱动涟漪/按键信号重绘。父进程退出时自动跟随退出。
+func runInputHud() {
+	bootStage("hud: begin")
+	var mu sync.Mutex
+	var curX, curY int
+	var clickAt, keyAt time.Time
+	lastKey := ""
+
+	in := pin.NewInputService()
+	in.SetHandler(func(ev pin.GlobalInputEvent) {
+		mu.Lock()
+		defer mu.Unlock()
+		switch ev.Type {
+		case "mouse_move", "mouse_down":
+			curX, curY = ev.X, ev.Y
+			if ev.Type == "mouse_down" {
+				clickAt = time.Now()
+			}
+		case "key_down":
+			if ev.Key != "" {
+				lastKey = ev.Key
+				keyAt = time.Now()
+			}
+		}
+	})
+	if err := in.Start(); err != nil {
+		fmt.Fprintln(os.Stderr, "输入指示浮窗：全局输入启动失败:", err)
+		os.Exit(1)
+	}
+	// 父进程退出守护：主进程死了浮窗自动退场。
+	go func() {
+		ppid := os.Getppid()
+		for {
+			time.Sleep(2 * time.Second)
+			if _, err := os.Stat("/proc/" + strconv.Itoa(ppid)); err != nil {
+				os.Exit(0)
+			}
+		}
+	}()
+
+	handle := app.Use(rb.NewBackend())
+	a, err := handle.Render(func() any { return InputHud(scene.Props{}) }, app.WindowConfig{
+		Title: "Pin 输入指示", Width: HudW, Height: HudH,
+		Decorated: app.NoDecorations(), AlwaysOnTop: true,
+	})
+	bootStage("hud: window rendered")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "输入指示浮窗创建失败:", err)
+		os.Exit(1)
+	}
+	defer handle.Close()
+	Win := handle.WindowOf(a).(*rb.Window)
+	_ = Win
+
+	setHudRipple(-1)
+	setHudKeyOn(false)
+	// 40fps 跟随循环：读最新光标位置移动窗口，驱动涟漪/按键信号重绘。
+	go func() {
+		tick := time.NewTicker(time.Second / 40)
+		defer tick.Stop()
+		for range tick.C {
+			mu.Lock()
+			x, y := curX, curY
+			ca, ka, k := clickAt, keyAt, lastKey
+			mu.Unlock()
+			// 全局输入事件靠宿主主动泵出（回调在本线程派发）
+			rb.PumpGlobalInput()
+			_ = platform.WindowCtl.SetPosition(x-HudW/2, y-HudH/2)
+			// 涟漪进度（动画期间每帧更新触发重绘）
+			p := -1.0
+			if dt := time.Since(ca).Seconds(); dt < HudRippleDur {
+				p = dt / HudRippleDur
+			}
+			if old := hudRipple(); (p >= 0) != (old >= 0) || p >= 0 {
+				setHudRipple(p)
+			}
+			// 按键胶囊（1.5s 后隐藏）
+			on := k != "" && time.Since(ka) < 1500*time.Millisecond
+			if on != hudKeyOn() || (on && k != hudKey()) {
+				setHudKeyOn(on)
+				setHudKey(k)
+			}
+		}
+	}()
+	_ = handle.Run()
+}

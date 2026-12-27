@@ -361,6 +361,9 @@ func onGlobalInput(ev pin.GlobalInputEvent) {
 			armColorPicker()
 		case "F5":
 			toggleRecord()
+		case "space":
+			// 录制期空格 = 暂停/继续（toggleRecPause 内部判断是否在录制）
+			toggleRecPause()
 		case "F6":
 			DoAction("pin_desktop")
 		case "F7":
