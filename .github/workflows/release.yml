@@ -74,6 +74,14 @@ jobs:
           (cd gox-core && GOTOOLCHAIN=auto GOSUMDB=sum.golang.org go build -o /tmp/gox-pin ./cmd/gox)
           echo "GOX_BIN=/tmp/gox-pin" >> "$GITHUB_ENV"
 
+      # Windows 版用 garble 混淆（破坏 Go 二进制指纹，缓解杀软误报）
+      - name: 安装 garble
+        if: matrix.platform == 'windows-x86_64'
+        shell: bash
+        run: |
+          GOTOOLCHAIN=auto GOSUMDB=sum.golang.org go install mvdan.cc/garble@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
       - name: 构建 Pin
         shell: bash
         env:

@@ -71,7 +71,17 @@ fi
 
 (
   cd "$GXDIST"
-  go build -a -ldflags="$LDFLAGS" -o "../$DIST/$OUT" ./cmd/pin
+  if [ "$GOOS_T" = "windows" ] && command -v garble >/dev/null 2>&1; then
+    # garble 混淆：破坏 Go 符号/字符串指纹，缓解杀软（银狐家族）按 Go 家族
+    # 特征误判。版本资源 .syso 与 cgo 静态库链接均不受影响（已实测）。
+    echo "garble 混淆构建（-literals -tiny）"
+    garble -literals -tiny build -ldflags="$LDFLAGS" -o "../$DIST/$OUT" ./cmd/pin
+  else
+    if [ "$GOOS_T" = "windows" ]; then
+      echo "WARN: 未安装 garble，Windows 版跳过混淆（go build 直出）"
+    fi
+    go build -a -ldflags="$LDFLAGS" -o "../$DIST/$OUT" ./cmd/pin
+  fi
 )
 
 # Windows GUI 子系统：cgo 外部链接不会给 gcc 传 --subsystem，
