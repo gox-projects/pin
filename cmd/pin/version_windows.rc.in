@@ -1,0 +1,27 @@
+1 VERSIONINFO
+FILEVERSION @VERSION_CSV@
+PRODUCTVERSION @VERSION_CSV@
+FILEOS 0x40004
+FILETYPE 0x1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "080404B0"
+    BEGIN
+      VALUE "CompanyName", "Pin Project"
+      VALUE "FileDescription", "Pin - Screenshot / Annotation / Pin-to-screen / Recorder"
+      VALUE "FileVersion", "@VERSION@"
+      VALUE "InternalName", "pin"
+      VALUE "LegalCopyright", "Pin Project. MIT License."
+      VALUE "OriginalFilename", "pin.exe"
+      VALUE "ProductName", "Pin"
+      VALUE "ProductVersion", "@VERSION@"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x0804, 0x04B0
+  END
+END
+
+1 24 "@MANIFEST@"

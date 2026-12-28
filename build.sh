@@ -34,10 +34,35 @@ GOOS_T="${GOOS:-$(go env GOOS 2>/dev/null || echo linux)}"
 if [ "$GOOS_T" = "windows" ]; then
   OUT=pin.exe
   LDFLAGS="-s -w -H=windowsgui"
-else
-  OUT=pin
-  LDFLAGS="-s -w"
+
+  # Windows 版本资源 + UAC manifest：补齐 PE 的 VERSIONINFO（产品名/版本/描述）
+  # 与 asInvoker/supportedOS 清单。无资源信息的裸 exe 更易被杀软 QVM 启发式
+  # 误判为木马；资源注入是零成本的毒评优化。须在 go build 前生成 .syso。
+  # windres 缺失或失败时跳过，不阻塞构建。
+  WR="$(command -v x86_64-w64-mingw32-windres || command -v windres || true)"
+  if [ -n "$WR" ]; then
+    VER="${PIN_VERSION:-0.2.1}"
+    VER="${VER#v}"
+    TMPS="$(mktemp -d)"
+    MANIFEST="$TMPS/pin.manifest"
+    RCFILE="$TMPS/pin_version.rc"
+    sed "s/@VERSION@/${VER}.0/g" cmd/pin/manifest_windows.xml.in > "$MANIFEST"
+    sed -e "s/@VERSION_CSV@/${VER//./,},0/g" \
+        -e "s/@VERSION@/${VER}/g" \
+        -e "s|@MANIFEST@|${MANIFEST}|g" \
+        cmd/pin/version_windows.rc.in > "$RCFILE"
+    if "$WR" -c 65001 -o "$GXDIST/cmd/pin/pin_version.syso" "$RCFILE"; then
+      echo "版本资源注入: VERSIONINFO=${VER} + UAC manifest"
+    else
+      rm -f "$GXDIST/cmd/pin/pin_version.syso"
+      echo "WARN: windres 资源编译失败，跳过（不影响构建）"
+    fi
+    rm -rf "$TMPS"
+  else
+    echo "WARN: 未找到 windres，跳过版本资源注入"
+  fi
 fi
+
 (
   cd "$GXDIST"
   go build -a -ldflags="$LDFLAGS" -o "../$DIST/$OUT" ./cmd/pin

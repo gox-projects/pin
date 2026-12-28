@@ -80,6 +80,8 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           GOX_BIN: /tmp/gox-pin
+          # Windows 版本资源注入（VERSIONINFO/UAC manifest）取 tag 版本号
+          PIN_VERSION: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           if [ "${{ matrix.platform }}" = "macos-aarch64" ]; then
