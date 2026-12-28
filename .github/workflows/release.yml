@@ -123,7 +123,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" dist/* \
-            --title "${GITHUB_REF_NAME}" \
-            --notes "Pin — PixPin 类桌面截图 / 标注 / 贴图 / 取色 / 二维码 / 录屏工具（Linux / Windows / macOS arm64）" \
-            --repo "$GITHUB_REPOSITORY"
+          set -euo pipefail
+          # 幂等：tag 被强推重跑时 release 已存在，edit 更新资产而非撞名失败
+          if gh release view "${GITHUB_REF_NAME}" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" --repo "$GITHUB_REPOSITORY"
+            gh release upload "${GITHUB_REF_NAME}" dist/* --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "${GITHUB_REF_NAME}" dist/* \
+              --title "${GITHUB_REF_NAME}" \
+              --notes "Pin — PixPin 类桌面截图 / 标注 / 贴图 / 取色 / 二维码 / 录屏工具（Linux / Windows / macOS arm64）" \
+              --repo "$GITHUB_REPOSITORY"
+          fi
