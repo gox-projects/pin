@@ -1738,7 +1738,7 @@ func runPinWindow(imagePath, id string, x, y, w, h int) {
 	a, err := handle.Render(func() any { return PinCanvas(scene.Props{"uri": uri}) }, app.WindowConfig{
 		Title: "Pin 贴图", Width: w, Height: h, X: x, Y: y,
 		Decorated: app.NoDecorations(), Transparent: true, AlwaysOnTop: true,
-		Opacity: 0.96,
+		Opacity: 0.96, Hidden: true,
 	})
 	bootStage("pin-win: window rendered")
 	if err != nil {
@@ -1748,12 +1748,39 @@ func runPinWindow(imagePath, id string, x, y, w, h int) {
 	defer handle.Close()
 	Win := handle.WindowOf(a).(*rb.Window)
 
-	// X11 下 WindowConfig 的 X/Y 不被 winit 尊重，窗口创建后显式定位；
-	// 同时恢复鼠标穿透（透明区域点击落到下层窗口）。
+	// WindowConfig 的 X/Y 在部分后端（X11/winit、Wine）不被尊重，窗口会先
+	// 弹在默认位置。策略：隐藏创建，先在隐藏态定位——标准 X11 上未映射窗口
+	// 的移动即时生效，落位后再显示，贴图“原地出现”零跳位；但 Wine 会忽略
+	// 未映射窗口的移动（映射时按自己的级联规则放置），故 ~0.5s 内未落位就
+	// 先显示并继续重试定位，把跳位窗口压缩到一帧级。
 	go func() {
-		time.Sleep(150 * time.Millisecond)
-		_ = platform.WindowCtl.SetPosition(x, y)
-		_ = Win.SetMousePassthroughMode(rb.PassthroughRegion)
+		shown := false
+		showWin := func() {
+			if shown {
+				return
+			}
+			shown = true
+			Win.SetVisible(true)
+			_ = Win.SetMousePassthroughMode(rb.PassthroughRegion)
+		}
+		for i := 0; i < 80; i++ {
+			time.Sleep(25 * time.Millisecond)
+			bx, by, _, _, berr := platform.WindowCtl.GetBounds()
+			if berr != nil {
+				continue
+			}
+			if bx == x && by == y {
+				showWin()
+				return
+			}
+			if serr := platform.WindowCtl.SetPosition(x, y); serr != nil {
+				debugf("pin SetPosition(%d,%d) 失败: %v", x, y, serr)
+			}
+			if i >= 20 {
+				showWin()
+			}
+		}
+		showWin()
 	}()
 
 	var dragging bool
