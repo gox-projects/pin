@@ -34,11 +34,16 @@ GOOS_T="${GOOS:-$(go env GOOS 2>/dev/null || echo linux)}"
 if [ "$GOOS_T" = "windows" ]; then
   OUT=pin.exe
   LDFLAGS="-s -w -H=windowsgui"
+else
+  OUT=pin
+  LDFLAGS="-s -w"
+fi
 
-  # Windows 版本资源 + UAC manifest：补齐 PE 的 VERSIONINFO（产品名/版本/描述）
-  # 与 asInvoker/supportedOS 清单。无资源信息的裸 exe 更易被杀软 QVM 启发式
-  # 误判为木马；资源注入是零成本的毒评优化。须在 go build 前生成 .syso。
-  # windres 缺失或失败时跳过，不阻塞构建。
+# Windows 版本资源 + UAC manifest：补齐 PE 的 VERSIONINFO（产品名/版本/描述）
+# 与 asInvoker/supportedOS 清单。无资源信息的裸 exe 更易被杀软 QVM 启发式
+# 误判为木马；资源注入是零成本的毒评优化。须在 go build 前生成 .syso。
+# windres 缺失或失败时跳过，不阻塞构建。
+if [ "$GOOS_T" = "windows" ]; then
   WR="$(command -v x86_64-w64-mingw32-windres || command -v windres || true)"
   if [ -n "$WR" ]; then
     VER="${PIN_VERSION:-0.2.1}"
