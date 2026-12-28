@@ -799,6 +799,8 @@ func toggleRecord() {	e := eng()
 		setRecording(false)
 		setRecPaused(false)
 		stopInputHud()
+		// 录制结束：清空限时键位监视（空格暂停仅在录制期生效）
+		e.Input.WatchKeys(nil)
 		if err != nil {
 			setStatusMsg("error", "录屏停止失败: %v", err)
 		} else {
@@ -839,6 +841,8 @@ func toggleRecord() {	e := eng()
 	setRecording(true)
 	setRecPaused(false)
 	setRecPath("")
+	// 录制期开启空格的限时键位监视（暂停/继续）；停止时清空
+	e.Input.WatchKeys([]int32{0x20})
 	if recHud() || os.Getenv("PIN_RECORD_HUD") != "" {
 		startInputHud()
 	}

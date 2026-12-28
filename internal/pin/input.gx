@@ -57,6 +57,12 @@ pub func (s *InputService) Start() error {
 // Pump 泵一轮全局输入事件（宿主主循环调用）。
 pub func (s *InputService) Pump() { rb.PumpGlobalInput() }
 
+// WatchKeys 限时键位监视：功能活跃期（录制空格暂停、长截图 Enter/Escape、
+// 框选取消、键鼠可视化）设置要监视的 VK 列表，Pump 轮询其按下/抬起并派发
+// key 事件；空列表清空。替代常驻键盘钩子——键盘记录器特征会被杀软家族
+// 判定按键录画像处理（360 SilverFox 系误报来源）。
+pub func (s *InputService) WatchKeys(vks []int32) { rb.WatchGlobalInputKeys(vks) }
+
 // Stop 停止全局输入捕获。
 pub func (s *InputService) Stop() {
 	s.Mu.Lock()

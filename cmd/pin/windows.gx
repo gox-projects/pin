@@ -121,6 +121,26 @@ func runToolbar() {
 // startGlobalInput 全局热键/取色轮询（仅常驻主进程启动一次）。
 func startGlobalInput() {
 	e := eng()
+	// 全局热键走正规注册（Windows: global_hotkey → RegisterHotKey/WM_HOTKEY，
+	// 非监控原语），替代常驻 WH_KEYBOARD_LL 键盘钩子——后者是键盘记录器
+	// 定义式特征，会被杀软家族判定按键录画像处理（360 SilverFox 系误报）。
+	if err := e.Input.RegisterHotkeys(map[string]func(){
+		"F1": beginRegionSelect,
+		"F2": shotWindowUnderCursor,
+		"F3": func() { DoAction("shot_full") },
+		"F4": armColorPicker,
+		"F5": toggleRecord,
+		"F6": func() { DoAction("pin_desktop") },
+		"F7": func() { DoAction("ocr_run") },
+		"F8": func() {
+			if !longshotActive() {
+				beginLongshot()
+			}
+		},
+	}); err != nil {
+		debugf("热键注册失败: %v", err)
+	}
+	// 全局输入流仅承载鼠标事件（框选/取色/工具条拖动）与限时键位监视。
 	e.Input.SetHandler(onGlobalInput)
 	if err := e.Input.Start(); err == nil {
 		go func() {
@@ -350,6 +370,10 @@ func onGlobalInput(ev pin.GlobalInputEvent) {
 			tbDragEnd()
 		}
 	case "key_down":
+		// 双轨热键：真机 Windows 走 RegisterHotkey 注册（startGlobalInput，
+		// 无键盘钩子）；Wine/RDP 等轮询 fallback 环境（GX_GLOBAL_INPUT_POLL=1）
+		// 键盘事件从全局流来，此处兜底处理。两环境互斥，触发点均有状态
+		// 保护（overlayRunning CAS / Recorder nil / longshotActive），不会双触发。
 		switch ev.Key {
 		case "F1":
 			beginRegionSelect()
@@ -361,9 +385,6 @@ func onGlobalInput(ev pin.GlobalInputEvent) {
 			armColorPicker()
 		case "F5":
 			toggleRecord()
-		case "space":
-			// 录制期空格 = 暂停/继续（toggleRecPause 内部判断是否在录制）
-			toggleRecPause()
 		case "F6":
 			DoAction("pin_desktop")
 		case "F7":
@@ -372,6 +393,9 @@ func onGlobalInput(ev pin.GlobalInputEvent) {
 			if !longshotActive() {
 				beginLongshot()
 			}
+		case "Space", "space":
+			// 录制期空格 = 暂停/继续（toggleRecPause 内部判断是否在录制）
+			toggleRecPause()
 		case "Enter", "Return":
 			// 长截图捕获中：Enter 结束捕获并拼接
 			if longshotActive() {
@@ -529,6 +553,9 @@ func runLongshotCapture(r regionResult) {
 	lsStop = stop
 	lsCancel = false
 	lsMu.Unlock()
+	// 捕获期开启 Enter/Escape 的限时键位监视；结束（完成/取消/页底）即清空
+	eng().Input.WatchKeys([]int32{0x0D, 0x1B})
+	defer eng().Input.WatchKeys(nil)
 	var frames []*image.RGBA
 	setStatusMsg("ok", "长截图：滚动页面，Enter 完成（Esc 取消）")
 	interval := time.NewTicker(280 * time.Millisecond)
@@ -690,6 +717,10 @@ func runOverlay(outPath string, standby bool) {
 		os.Exit(1)
 	}
 	defer inp.Stop()
+	// 框选期 Escape 取消走限时键位监视（Windows）；Linux 下 XRecord 路径
+	// 原样提供键盘事件，watch 为空实现不影响
+	inp.WatchKeys([]int32{0x1B})
+	defer inp.WatchKeys(nil)
 	go func() {
 		for {
 			inp.Pump()
