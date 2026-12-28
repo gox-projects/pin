@@ -72,10 +72,12 @@ fi
 (
   cd "$GXDIST"
   if [ "$GOOS_T" = "windows" ] && command -v garble >/dev/null 2>&1; then
-    # garble 混淆：破坏 Go 符号/字符串指纹，缓解杀软（银狐家族）按 Go 家族
-    # 特征误判。版本资源 .syso 与 cgo 静态库链接均不受影响（已实测）。
-    echo "garble 混淆构建（-literals -tiny）"
-    garble -literals -tiny build -ldflags="$LDFLAGS" -o "../$DIST/$OUT" ./cmd/pin
+    # garble 混淆：破坏 Go 符号/路径指纹，缓解杀软（银狐家族）按 Go 家族
+    # 特征误判。仅 -tiny：符号表与调试信息打乱，不加密字符串（-literals
+    # 会把数据段变高熵随机字节，压缩率崩坏、体积翻倍，指纹收益边际有限）。
+    # 版本资源 .syso 与 cgo 静态库链接均不受影响（已实测）。
+    echo "garble 混淆构建（-tiny）"
+    garble -tiny build -ldflags="$LDFLAGS" -o "../$DIST/$OUT" ./cmd/pin
   else
     if [ "$GOOS_T" = "windows" ]; then
       echo "WARN: 未安装 garble，Windows 版跳过混淆（go build 直出）"
