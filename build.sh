@@ -48,9 +48,10 @@ if [ "$GOOS_T" = "windows" ]; then
   if [ -n "$WR" ]; then
     VER="${PIN_VERSION:-0.2.1}"
     VER="${VER#v}"
-    TMPS="$(mktemp -d)"
-    MANIFEST="$TMPS/pin.manifest"
-    RCFILE="$TMPS/pin_version.rc"
+    # 临时文件用当前目录相对路径：Windows runner 的原生 windres.exe
+    # 解析不了 Git Bash 的 /tmp POSIX 路径，相对路径对两边都通用
+    MANIFEST="pin_version.manifest"
+    RCFILE="pin_version.rc"
     sed "s/@VERSION@/${VER}.0/g" cmd/pin/manifest_windows.xml.in > "$MANIFEST"
     sed -e "s/@VERSION_CSV@/${VER//./,},0/g" \
         -e "s/@VERSION@/${VER}/g" \
@@ -62,7 +63,7 @@ if [ "$GOOS_T" = "windows" ]; then
       rm -f "$GXDIST/cmd/pin/pin_version.syso"
       echo "WARN: windres 资源编译失败，跳过（不影响构建）"
     fi
-    rm -rf "$TMPS"
+    rm -f "$MANIFEST" "$RCFILE"
   else
     echo "WARN: 未找到 windres，跳过版本资源注入"
   fi
