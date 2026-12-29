@@ -112,6 +112,8 @@ func tbDragStart() {
 	tbDrag.Mu.Lock()
 	tbDrag.active, tbDrag.offX, tbDrag.offY = true, px-cx, py-cy
 	tbDrag.Mu.Unlock()
+	// 拖动期间开启限时鼠标监视（全局 mouse_move 跟随），结束即卸
+	eng().Input.WatchMouse(true)
 	debugf("tb drag start win=(%d,%d) cursor=(%d,%d)", px, py, cx, cy)
 }
 
@@ -136,6 +138,7 @@ func tbDragEnd() {
 	tbDrag.Mu.Lock()
 	tbDrag.active = false
 	tbDrag.Mu.Unlock()
+	eng().Input.WatchMouse(false)
 }
 
 // ---- 设置窗子进程管理 ----

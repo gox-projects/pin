@@ -63,6 +63,11 @@ pub func (s *InputService) Pump() { rb.PumpGlobalInput() }
 // 判定按键录画像处理（360 SilverFox 系误报来源）。
 pub func (s *InputService) WatchKeys(vks []int32) { rb.WatchGlobalInputKeys(vks) }
 
+// WatchMouse 限时鼠标监视：功能活跃期（取色、工具条拖动、取色 overlay、
+// 键鼠可视化）开启，结束即关闭——鼠标 LL 钩子仅活跃期存在，进程常态零钩子
+// （常驻监控类特征会被杀软家族判定按银狐类木马处理）。
+pub func (s *InputService) WatchMouse(on bool) { rb.WatchGlobalMouse(on) }
+
 // Stop 停止全局输入捕获。
 pub func (s *InputService) Stop() {
 	s.Mu.Lock()

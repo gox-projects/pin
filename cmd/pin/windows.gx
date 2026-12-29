@@ -336,6 +336,8 @@ func armColorPicker() {
 	cursorMu.Lock()
 	pickArmed = true
 	cursorMu.Unlock()
+	// 取色期间开启限时鼠标监视（全局 mouse_down 拾色），拾取后即卸
+	eng().Input.WatchMouse(true)
 	setStatusMsg("idle", "取色模式：点击屏幕任意位置取色")
 }
 
@@ -363,6 +365,7 @@ func onGlobalInput(ev pin.GlobalInputEvent) {
 			cursorMu.Lock()
 			pickArmed = false
 			cursorMu.Unlock()
+			eng().Input.WatchMouse(false)
 			pickScreenColor(ev.X, ev.Y)
 		}
 	case "mouse_up":
@@ -721,6 +724,9 @@ func runOverlay(outPath string, standby bool) {
 	// 原样提供键盘事件，watch 为空实现不影响
 	inp.WatchKeys([]int32{0x1B})
 	defer inp.WatchKeys(nil)
+	// 活跃期间开启限时鼠标监视（全局 mouse 拖拽/点击），进程退出即卸
+	inp.WatchMouse(true)
+	defer inp.WatchMouse(false)
 	go func() {
 		for {
 			inp.Pump()
