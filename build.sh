@@ -48,12 +48,17 @@ if [ "$GOOS_T" = "windows" ]; then
   if [ -n "$WR" ]; then
     VER="${PIN_VERSION:-0.2.1}"
     VER="${VER#v}"
-    # 临时文件用当前目录相对路径：Windows runner 的原生 windres.exe
-    # 解析不了 Git Bash 的 /tmp POSIX 路径，相对路径对两边都通用
+    # SxS 校验：assemblyIdentity version 必须恰好四段（真机 Windows 严格校验，
+    # 非法即报"并行配置不正确"拒绝启动；模板里不再补 .0，统一在此拼齐）
+    # 补齐到恰好四段（0.2.6 → 0.2.6.0；纯数字如 20 → 20.0.0.0）
+    while [ "${VER//[^.]/}" != "..." ]; do VER="$VER.0"; done
     MANIFEST="pin_version.manifest"
     RCFILE="pin_version.rc"
-    sed "s/@VERSION@/${VER}.0/g" cmd/pin/manifest_windows.xml.in > "$MANIFEST"
-    sed -e "s/@VERSION_CSV@/${VER//./,},0/g" \
+    sed "s/@VERSION@/${VER}/g" cmd/pin/manifest_windows.xml.in > "$MANIFEST"
+    # 失败防护：版本号非法时直接中止构建而非产出坏 exe
+    grep -qE 'version="[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+"' "$MANIFEST" || {
+      echo "FATAL: manifest 版本号非法: $(grep -oE 'version="[^"]*"' "$MANIFEST")"; exit 1; }
+    sed -e "s/@VERSION_CSV@/${VER//./,}/g" \
         -e "s/@VERSION@/${VER}/g" \
         -e "s|@MANIFEST@|${MANIFEST}|g" \
         cmd/pin/version_windows.rc.in > "$RCFILE"
