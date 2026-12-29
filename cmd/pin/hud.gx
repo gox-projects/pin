@@ -145,6 +145,7 @@ func runInputHud() {
 	a, err := handle.Render(func() any { return InputHud(scene.Props{}) }, app.WindowConfig{
 		Title: "Pin 输入指示", Width: HudW, Height: HudH,
 		Decorated: app.NoDecorations(), AlwaysOnTop: true,
+		Transparent: true,
 	})
 	bootStage("hud: window rendered")
 	if err != nil {
